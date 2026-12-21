@@ -1,5 +1,6 @@
 "use client";
 
+import { reportError } from "@/lib/reportError";
 import { useEffect, useState } from "react";
 import type { User } from "firebase/auth";
 import { signInStudentAnonymously, subscribeToAuthState } from "@/lib/firebase/auth";
@@ -35,7 +36,7 @@ export default function DisplayClient({ gameCode }: { gameCode: string }) {
     // anonymous sign-in — the same mechanism students already use — so the
     // board still works standalone.
     if (user === null) {
-      signInStudentAnonymously().catch((err) => console.error("익명 로그인에 실패했습니다.", err));
+      signInStudentAnonymously().catch((err) => reportError("display.login", err));
     }
   }, [user]);
 
@@ -62,6 +63,7 @@ export default function DisplayClient({ gameCode }: { gameCode: string }) {
     try {
       await removePlayerFromGame(gameCode, player.id, player.nickname);
     } catch (err) {
+      reportError("game.kick", err);
       console.error("참가자를 내보내지 못했습니다.", err);
     }
   }

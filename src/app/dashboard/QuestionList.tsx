@@ -1,5 +1,6 @@
 "use client";
 
+import { reportError } from "@/lib/reportError";
 import { useState } from "react";
 import { formatRelativeTime } from "@/lib/formatRelativeTime";
 import {
@@ -189,6 +190,7 @@ export default function QuestionList({
       await approveQuestion(roomId, question.id);
       cancelEditing();
     } catch (err) {
+      reportError("question.approveEdit", err);
       setActionError(err instanceof Error ? err.message : "문제를 수정 후 승인하지 못했습니다.");
     } finally {
       setPendingActionId(null);

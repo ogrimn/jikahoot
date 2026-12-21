@@ -1,5 +1,6 @@
 "use client";
 
+import { reportError } from "@/lib/reportError";
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
 import SubmissionQRCode, { buildSubmitUrl } from "@/components/SubmissionQRCode";
@@ -104,7 +105,8 @@ export default function StudentSubmissionPanel({
     setError(null);
     try {
       await setSubmissionOpen(roomId, roomCode, next);
-    } catch {
+    } catch (err) {
+      reportError("submission.toggle", err);
       setError("상태를 변경하지 못했어요. 다시 시도해 주세요.");
     } finally {
       setToggling(false);

@@ -1,3 +1,4 @@
+import { ExpectedInputError, reportError } from '@/lib/reportError'
 import {
   collection,
   doc,
@@ -177,15 +178,15 @@ export async function joinGame(
   await runTransaction(db, async (tx) => {
     const gameSnap = await tx.get(gameRef)
     if (!gameSnap.exists()) {
-      throw new Error('게임 코드를 찾을 수 없어요. 선생님께 다시 확인해 주세요.')
+      throw new ExpectedInputError('게임 코드를 찾을 수 없어요. 선생님께 다시 확인해 주세요.')
     }
     if ((gameSnap.data() as Game).status !== 'lobby') {
-      throw new Error('이미 시작했거나 끝난 게임이에요.')
+      throw new ExpectedInputError('이미 시작했거나 끝난 게임이에요.')
     }
 
     const nicknameSnap = await tx.get(nicknameRef)
     if (nicknameSnap.exists()) {
-      throw new Error('이미 사용 중인 닉네임이에요. 다른 이름을 입력해 주세요.')
+      throw new ExpectedInputError('이미 사용 중인 닉네임이에요. 다른 이름을 입력해 주세요.')
     }
 
     const reservation: NicknameReservation = { playerUid }
@@ -395,7 +396,8 @@ export async function finalizeQuestion(
         const snap = await getDoc(answerRef(gameCode, playerUid, questionIndex))
         return { playerUid, answer: snap.exists() ? (snap.data() as Answer) : null }
       } catch (err) {
-        console.error('finalizeQuestion: 답안 조회 실패', playerUid, err)
+        reportError('grading.read', err)
+        console.error('finalizeQuestion: 답안 조회 실패', err)
         return { playerUid, answer: null }
       }
     }),
@@ -422,7 +424,8 @@ export async function finalizeQuestion(
           : 1
         await gradeAnswer(gameCode, playerUid, questionIndex, isCorrect, rankMultiplier)
       } catch (err) {
-        console.error('finalizeQuestion: 답안 정리 실패', playerUid, err)
+        reportError('grading.finalize', err)
+        console.error('finalizeQuestion: 답안 정리 실패', err)
       }
     }),
   )

@@ -1,5 +1,6 @@
 "use client";
 
+import { reportError } from "@/lib/reportError";
 import { useState } from "react";
 import type { User } from "firebase/auth";
 import { clearGuestTeacher, linkTeacherWithGoogle } from "@/lib/firebase/auth";
@@ -64,6 +65,7 @@ export default function SettingsPanel({
           "이 구글 계정은 이미 다른 방에 사용 중이에요. 지금 만든 내용을 그대로 옮기려면 아직 사용하지 않은 다른 구글 계정으로 저장해 주세요. (이 계정으로 로그인하면 지금 게스트 내용은 함께 옮겨지지 않아요.)",
         );
       } else {
+        reportError("teacher.link", err);
         setUpgradeError(err instanceof Error ? err.message : "구글 계정 연결에 실패했어요.");
       }
       setUpgrading(false);
@@ -74,7 +76,8 @@ export default function SettingsPanel({
     setError(null);
     try {
       await onUpdateSettings(patch);
-    } catch {
+    } catch (err) {
+      reportError("settings.save", err);
       setError("설정을 저장하지 못했어요. 다시 시도해 주세요.");
     }
   }
@@ -85,7 +88,8 @@ export default function SettingsPanel({
     setSavingName(true);
     try {
       await onUpdateDisplayName(nameInput.trim());
-    } catch {
+    } catch (err) {
+      reportError("teacher.rename", err);
       setError("이름을 저장하지 못했어요. 다시 시도해 주세요.");
     } finally {
       setSavingName(false);

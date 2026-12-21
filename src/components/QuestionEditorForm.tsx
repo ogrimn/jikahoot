@@ -1,5 +1,6 @@
 "use client";
 
+import { reportError } from "@/lib/reportError";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { buildChoices } from "@/lib/firestore/questions";
 import type { Choice } from "@/types/firestore";
@@ -125,6 +126,7 @@ export default function QuestionEditorForm({
       if (successTimeout.current) clearTimeout(successTimeout.current);
       successTimeout.current = setTimeout(() => setSuccess(false), 2500);
     } catch (err) {
+      reportError("question.save", err);
       setError(err instanceof Error ? err.message : "저장하지 못했습니다.");
     } finally {
       setSubmitting(false);

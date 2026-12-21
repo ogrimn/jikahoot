@@ -1,5 +1,6 @@
 "use client";
 
+import { reportError } from "@/lib/reportError";
 import { useState } from "react";
 import { MAX_ROOMS_PER_TEACHER } from "@/lib/firestore/rooms";
 import type { RoomQuestionStats } from "@/lib/firestore/questions";
@@ -77,6 +78,7 @@ export default function RoomsPanel({
       }
       setModal(null);
     } catch (err) {
+      reportError("room.manage", err);
       setError(err instanceof Error ? err.message : "처리하지 못했어요. 다시 시도해 주세요.");
     } finally {
       setBusy(false);

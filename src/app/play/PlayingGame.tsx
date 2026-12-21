@@ -1,5 +1,6 @@
 "use client";
 
+import { reportError } from "@/lib/reportError";
 import { useEffect, useState } from "react";
 import {
   subscribeToAnswer,
@@ -299,6 +300,7 @@ function ActiveView({
     try {
       await submitAnswer(gameCode, authorUid, questionIndex, choiceId);
     } catch (err) {
+      reportError("game.submitAnswer", err);
       setSubmitError(err instanceof Error ? err.message : "제출하지 못했어요. 다시 시도해 주세요.");
     } finally {
       setSubmitting(false);

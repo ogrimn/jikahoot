@@ -1,5 +1,6 @@
 "use client";
 
+import { reportError } from "@/lib/reportError";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import type { User } from "firebase/auth";
@@ -124,9 +125,10 @@ export default function DashboardPage() {
         // the primary room once; the subscription then picks it up.
         if (!ensuredRef.current) {
           ensuredRef.current = true;
-          ensurePrimaryRoom(uid).catch((err) =>
-            setError(err instanceof Error ? err.message : "방을 준비하지 못했습니다."),
-          );
+          ensurePrimaryRoom(uid).catch((err) => {
+            reportError("room.prepare", err);
+            setError(err instanceof Error ? err.message : "방을 준비하지 못했습니다.");
+          });
         }
         return;
       }
@@ -162,6 +164,7 @@ export default function DashboardPage() {
       // re-runs (profileTick) → rooms subscription starts
       bumpProfile((v) => v + 1);
     } catch (err) {
+      reportError("teacher.rename", err);
       setError(err instanceof Error ? err.message : "이름을 저장하지 못했습니다.");
     } finally {
       setSavingDisplayName(false);

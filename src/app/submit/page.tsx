@@ -1,5 +1,6 @@
 "use client";
 
+import { ExpectedInputError, reportError } from "@/lib/reportError";
 import { Suspense, useEffect, useRef, useState, type FormEvent } from "react";
 import { useSearchParams } from "next/navigation";
 import QuestionEditorForm from "@/components/QuestionEditorForm";
@@ -68,6 +69,7 @@ function SubmitPageContent() {
         nickname: trimmedNickname,
       });
     } catch (err) {
+      reportError("submission.join", err);
       setError(err instanceof Error ? err.message : "입장하지 못했습니다.");
     } finally {
       setJoining(false);
@@ -165,7 +167,7 @@ function SubmitPageContent() {
                 // teacher ended the session while the student was writing.
                 const info = await getRoomCodeInfo(step.code);
                 if (!info || !info.submissionOpen) {
-                  throw new Error("문제 제출이 종료되었어요. 선생님께 확인해 주세요.");
+                  throw new ExpectedInputError("문제 제출이 종료되었어요. 선생님께 확인해 주세요.");
                 }
                 // Firestore Rules are the real gate. If 제출 종료 lands between
                 // the pre-check and the write, the create is rejected server-side
@@ -178,7 +180,7 @@ function SubmitPageContent() {
                   });
                 } catch (err) {
                   if ((err as { code?: string }).code === "permission-denied") {
-                    throw new Error("문제 제출이 종료되었어요. 선생님께 확인해 주세요.");
+                    throw new ExpectedInputError("문제 제출이 종료되었어요. 선생님께 확인해 주세요.");
                   }
                   throw err;
                 }

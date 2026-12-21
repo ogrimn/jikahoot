@@ -1,5 +1,6 @@
 "use client";
 
+import { reportError } from "@/lib/reportError";
 import { Suspense, useEffect, useRef, useState, type FormEvent } from "react";
 import { useSearchParams } from "next/navigation";
 import { joinGame } from "@/lib/firestore/games";
@@ -36,6 +37,7 @@ function PlayPageContent() {
       const { authorUid } = await joinGame(trimmedCode, trimmedNickname);
       setStep({ kind: "playing", gameCode: trimmedCode, nickname: trimmedNickname, authorUid });
     } catch (err) {
+      reportError("game.join", err);
       setError(err instanceof Error ? err.message : "입장하지 못했습니다.");
     } finally {
       setJoining(false);
