@@ -5,29 +5,46 @@ import { FirebaseError } from "firebase/app";
 export class ExpectedInputError extends Error {}
 
 // 자동 진행은 0.5초마다 재시도하고 채점은 학생 수만큼 병렬로 실행된다.
-// 같은 작업에서 같은 장애가 반복되면 브라우저별로 첫 건만 1분에 한 번 보낸다.
 const lastReported = new Map<string, number>();
+const retryWindowMs = 60_000;
+
+function isRepeated(key: string) {
+  const now = Date.now();
+  for (const [previous, time] of lastReported) {
+    if (now - time >= retryWindowMs) lastReported.delete(previous);
+  }
+  if (lastReported.has(key)) return true;
+  lastReported.set(key, now);
+  return false;
+}
+
+// 임의의 name이나 메시지에는 사용자 입력이 들어갈 수 있어 표준 오류명만 사용한다.
+const standardErrors = [TypeError, RangeError, ReferenceError, SyntaxError, URIError, EvalError];
 
 export function reportError(operation: string, error: unknown) {
   if (error instanceof ExpectedInputError) return;
-  const code = error instanceof FirebaseError ? error.code : "unexpected";
+  const firebase = error instanceof FirebaseError;
+  const code = firebase ? error.code : "unexpected";
   if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") return;
 
   const key = operation + ":" + code;
-  const now = Date.now();
-  const previous = lastReported.get(key);
-  if (previous !== undefined && now - previous < 60_000) return;
-  lastReported.set(key, now);
+  if (firebase && isRepeated(key)) return;
 
-  // Firebase 원문에는 문서 경로나 사용자 입력이 들어갈 수 있다.
-  // 오류 위치는 유지하고 작업명과 SDK 오류 코드만 진단 정보로 사용한다.
+  // 원문 대신 작업명과 오류 코드만 보내고, 원래 스택은 소스맵 해석에 사용한다.
   const safeError = new Error(key);
-  if (error instanceof Error && error.stack) {
-    const frames = error.stack.split("\n").filter((line) => /^\s*at |@https?:\/\//.test(line));
-    if (frames.length) safeError.stack = [safeError.toString(), ...frames].join("\n");
+  const frames = error instanceof Error
+    ? error.stack?.split("\n").filter((line) => /^\s*at |@https?:\/\//.test(line))
+    : undefined;
+
+  if (!firebase) {
+    safeError.name = standardErrors.find((type) => error instanceof type)?.name ?? "Error";
+    // 발생 위치는 로컬 재시도 판정에만 쓴다. 배포마다 달라지는 번들 주소를
+    // Sentry 지문에 넣지 않고 소스맵이 적용되는 기본 그룹화를 유지한다.
+    if (isRepeated(`${key}:${safeError.name}:${frames?.[0] ?? ""}`)) return;
   }
+  if (frames?.length) safeError.stack = [safeError.toString(), ...frames].join("\n");
   captureException(safeError, {
     tags: { operation, error_code: code },
-    fingerprint: [operation, code],
+    fingerprint: firebase ? [operation, code] : [operation, safeError.name, "{{ default }}"],
   });
 }
