@@ -3,6 +3,7 @@
 import { reportError } from "@/lib/reportError";
 import { useEffect, useState } from "react";
 import {
+  readStudentGame,
   subscribeToAnswer,
   subscribeToGame,
   subscribeToPlayer,
@@ -18,6 +19,7 @@ import { IconPeople, StudentHeader, StudentMascots, StudentShapes } from "@/comp
 import { questionDurationSec } from "@/lib/gameConfig";
 import { questionRemainingMs } from "@/lib/gameTiming";
 import { useNow } from "@/lib/useNow";
+import { syncStudentGame } from "@/lib/studentGameSync";
 
 const ANSWER_THEMES = [
   { bg: "var(--primary)", shadow: "rgba(34, 1, 158, 0.42)", shape: "▲", label: "A", light: false },
@@ -43,7 +45,12 @@ export default function PlayingGame({
   const [wasRegistered, setWasRegistered] = useState(false);
   const [showLeaveModal, setShowLeaveModal] = useState(false);
 
-  useEffect(() => subscribeToGame(gameCode, setGame), [gameCode]);
+  useEffect(() => syncStudentGame(
+    (receive, onError) => subscribeToGame(gameCode, receive, onError),
+    () => readStudentGame(gameCode),
+    setGame,
+    (error) => reportError("game.studentSync", error),
+  ), [gameCode]);
 
   useEffect(() => {
     // The players list is intentionally locked down to the host-only during

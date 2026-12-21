@@ -126,10 +126,23 @@ export async function gameExists(gameCode: string): Promise<boolean> {
   return snap.exists()
 }
 
-export function subscribeToGame(gameCode: string, callback: (game: Game | null) => void) {
+export function subscribeToGame(
+  gameCode: string,
+  callback: (game: Game | null) => void,
+  onError?: (error: Error) => void,
+) {
   return onSnapshot(doc(db, 'games', gameCode), (snap) => {
     callback(snap.exists() ? (snap.data() as Game) : null)
-  })
+  }, onError)
+}
+
+// 일반 SDK의 getDocFromServer도 실시간 리스너를 사용한다. 동일한 연결이
+// 지연될 때에도 조회가 가능하도록 같은 로그인으로 Lite의 독립 요청을 보낸다.
+export async function readStudentGame(gameCode: string): Promise<Game | null> {
+  const lite = await import('firebase/firestore/lite')
+  const ref = lite.doc(lite.getFirestore(db.app), 'games', gameCode)
+  const snap = await lite.getDoc(ref)
+  return snap.exists() ? (snap.data() as Game) : null
 }
 
 export type PlayerWithId = Player & { id: string }
