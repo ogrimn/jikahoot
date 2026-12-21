@@ -6,9 +6,11 @@ import QRCode from "qrcode";
 // Points students straight at the submission join screen (/submit prefills the
 // code from ?code=). Separate from GameQRCode, whose /?room= URL is load-bearing
 // for the landing-page join flow.
-export function buildSubmitUrl(roomCode: string): string {
+export function buildSubmitUrl(roomCode?: string): string {
   if (typeof window === "undefined") return "";
-  return `${window.location.origin}/submit?code=${roomCode}`;
+  const url = new URL("/submit", window.location.origin);
+  if (roomCode) url.searchParams.set("code", roomCode);
+  return url.href;
 }
 
 export default function SubmissionQRCode({ roomCode, size = 200 }: { roomCode: string; size?: number }) {
