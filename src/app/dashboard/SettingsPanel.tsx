@@ -1,6 +1,7 @@
 "use client";
 
 import { reportError } from "@/lib/reportError";
+import { ANSWER_TIMES, questionDurationSec } from "@/lib/gameConfig";
 import { useState } from "react";
 import type { User } from "firebase/auth";
 import { clearGuestTeacher, linkTeacherWithGoogle } from "@/lib/firebase/auth";
@@ -10,7 +11,6 @@ import type { RoomWithId } from "@/types/firestore";
 // Google-photo toggle all persist to the Room doc (via the handlers passed from
 // page.tsx) and take effect. 학생 제출 여부는 여기서 다루지 않고 Question 탭의
 // 학생 문제 제출 관리 화면에서 제출 종료/열기(roomCodes.submissionOpen)로만 제어한다.
-const ANSWER_TIMES = [10, 20, 30, 40];
 
 export default function SettingsPanel({
   room,
@@ -31,7 +31,7 @@ export default function SettingsPanel({
   const [upgradeError, setUpgradeError] = useState<string | null>(null);
 
   const isGuest = user.isAnonymous;
-  const answerTime = room.defaultQuestionDurationSec ?? 20;
+  const answerTime = questionDurationSec(room.defaultQuestionDurationSec);
   const autoAdvance = room.autoAdvance ?? true;
   // 프로필(사진/이름/이메일)은 Firebase Auth가 단일 출처 — room이 아니라 user에서 읽는다.
   const showPhoto = Boolean(user.photoURL);

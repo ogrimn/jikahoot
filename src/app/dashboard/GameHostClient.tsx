@@ -24,7 +24,7 @@ import FinalLeaderboard from "@/components/FinalLeaderboard";
 import GameQRCode from "@/components/GameQRCode";
 import StageSkeleton from "@/components/StageSkeleton";
 import { useNow } from "@/lib/useNow";
-import { REVEAL_DURATION_SEC } from "@/lib/gameConfig";
+import { autoAction, questionRemainingMs } from "@/lib/gameTiming";
 import { useGrading } from "./useGrading";
 
 const CHOICE_THEMES = [
@@ -273,19 +273,13 @@ export default function GameHostClient({
     // '정답 공개'/'다음 문제'만. 독립 라우트(/dashboard/game/[code])는 상시 마운트라
     // 여기서 마감→정답 공개→(자동 진행 ON이면 5초 뒤)진행을 자체 처리한다. 공개 단계를
     // 건너뛰고 바로 진행하면 revealAnswer가 index 가드에 걸려 공개가 통째로 누락된다.
-    if (embedded) return;
-    if (!game || game.status !== "active" || advancing) return;
-    if (game.paused) return;
-
+    if (embedded || !game || advancing || !user || game.teacherUid !== user.uid) return;
+    const action = autoAction(game, now);
+    if (!action) return;
     const idx = game.currentQuestionIndex;
-    const question = game.questions[idx];
-    if (!question) return;
 
-    if (!game.revealedChoiceId) {
-      // 마감 시 정답 공개 (자동 진행 설정과 무관하게 항상)
-      if (!game.currentQuestionStartedAt) return;
-      const deadline = game.currentQuestionStartedAt.toMillis() + game.questionDurationSec * 1000;
-      if (now < deadline) return;
+    if (action === "reveal") {
+      const question = game.questions[idx];
       if (revealedIndexRef.current === idx) return;
       // 정답 맵 로딩 전이면 대기(공개/채점 누락 방지) — handleReveal이 실제 공개 수행
       if (!correctChoiceMap[question.id]) return;
@@ -295,17 +289,12 @@ export default function GameHostClient({
       return;
     }
 
-    // 공개 후: 자동 진행 ON이면 REVEAL_DURATION 뒤 다음 문제/종료 (OFF면 교사가 클릭)
-    if (game.autoAdvance === false) return;
-    if (!game.revealStartedAt) return;
-    const advanceAt = game.revealStartedAt.toMillis() + REVEAL_DURATION_SEC * 1000;
-    if (now < advanceAt) return;
     if (autoAdvancedIndexRef.current === idx) return;
     autoAdvancedIndexRef.current = idx;
     queueMicrotask(() => handleAdvance());
     // handleReveal/handleAdvance depend only on state already covered here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [game, now, advancing]);
+  }, [game, now, advancing, embedded, user, correctChoiceMap]);
 
   if (!user || game === undefined) {
     if (embedded) {
@@ -345,15 +334,7 @@ export default function GameHostClient({
     return panelMessage("권한이 없어요.");
   }
 
-  // Time-based escape hatch: once the question timer expires the host can
-  // advance even if not everyone answered (and auto-advance fires if enabled).
-  const activeDeadline =
-    game.status === "active" && game.currentQuestionStartedAt
-      ? game.currentQuestionStartedAt.toMillis() + game.questionDurationSec * 1000
-      : null;
-  // 일시정지 중에는 시계를 pausedAt에 고정해 '시간 종료' 판정도 멈춘다
-  const effectiveNow = game.paused && game.pausedAt ? game.pausedAt.toMillis() : now;
-  const activeTimeUp = activeDeadline !== null && effectiveNow >= activeDeadline;
+  const activeTimeUp = game.status === "active" && questionRemainingMs(game, now) === 0;
 
   const consoleBody = (
     <div
@@ -386,6 +367,12 @@ export default function GameHostClient({
               starting={advancing}
             />
           ))}
+
+        {game.status === "active" && now === null && (
+          <p role="status" className="text-center text-sm text-white/80">
+            서버 시각을 확인하고 있어요. 확인될 때까지 자동 진행을 기다립니다.
+          </p>
+        )}
 
         {game.status === "active" && (
           <ActiveView
@@ -678,7 +665,7 @@ function ActiveView({
   const revealedChoiceId = game.revealedChoiceId ?? null;
   const revealed = !!revealedChoiceId;
   // 공개 전 단계: 전원 응답 또는 시간 종료 시 정답을 공개할 수 있다(타이머가 안전장치).
-  const allAnswered = answeredCount >= players.length;
+  const allAnswered = players.length > 0 && answeredCount >= players.length;
   const canReveal = allAnswered || timeUp;
 
   return (

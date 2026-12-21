@@ -14,7 +14,7 @@ import {
   type PlayerWithId,
 } from "@/lib/firestore/games";
 import { getCorrectChoiceMap } from "@/lib/firestore/questions";
-import { REVEAL_DURATION_SEC } from "@/lib/gameConfig";
+import { autoAction } from "@/lib/gameTiming";
 import type { Game } from "@/types/firestore";
 import { useNow } from "@/lib/useNow";
 
@@ -58,20 +58,13 @@ export default function GameAutoAdvancer({ gameCode }: { gameCode: string }) {
 
   useEffect(() => {
     if (!user || !game || game.teacherUid !== user.uid) return;
-    if (game.status !== "active") return;
-    // 일시정지 중에는 공개/진행 모두 멈춘다
-    if (game.paused) return;
     if (busyRef.current) return;
-
+    const action = autoAction(game, now);
+    if (!action) return;
     const idx = game.currentQuestionIndex;
-    const question = game.questions[idx];
-    if (!question) return;
 
-    if (!game.revealedChoiceId) {
-      // ── 답안 단계: 타이머 마감 시 채점 + 정답 공개 (자동 진행 설정과 무관하게 항상) ──
-      if (!game.currentQuestionStartedAt) return;
-      const deadline = game.currentQuestionStartedAt.toMillis() + game.questionDurationSec * 1000;
-      if (now < deadline) return;
+    if (action === "reveal") {
+      const question = game.questions[idx];
       if (revealedIndexRef.current === idx) return;
       // 정답 맵이 아직 로딩 전이면 대기 — 지금 공개하면 채점이 누락된다.
       const correctChoiceId = correctChoiceMap[question.id];
@@ -94,20 +87,13 @@ export default function GameAutoAdvancer({ gameCode }: { gameCode: string }) {
       return;
     }
 
-    // ── 공개 단계: 자동 진행 ON이면 REVEAL_DURATION 뒤 다음 문제/종료 ──
-    // (자동 진행 OFF면 교사가 '다음 문제'를 눌러 진행 — 여기서는 아무것도 안 함)
-    if (game.autoAdvance === false) return;
-    if (!game.revealStartedAt) return;
-    const advanceAt = game.revealStartedAt.toMillis() + REVEAL_DURATION_SEC * 1000;
-    if (now < advanceAt) return;
     if (advancedIndexRef.current === idx) return;
 
     advancedIndexRef.current = idx;
-    const isLast = idx + 1 >= game.questions.length;
     (async () => {
       busyRef.current = true;
       try {
-        if (isLast) {
+        if (action === "finish") {
           await finishGame(gameCode);
         } else {
           await advanceQuestion(gameCode, idx + 1);

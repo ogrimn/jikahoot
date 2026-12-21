@@ -16,6 +16,7 @@ import { db } from '@/lib/firebase/client'
 import { signInStudentAnonymously } from '@/lib/firebase/auth'
 import type { Answer, Game, NicknameReservation, Player, PublicQuestion, Room } from '@/types/firestore'
 import { streakBonusMultiplier, rankBonusMultiplier } from '@/types/firestore'
+import { gameNowMs, syncGameClock } from '@/lib/gameClock'
 import { BASE_POINTS_PER_CORRECT_ANSWER } from '@/lib/gameConfig'
 
 // no 0/O/1/I/L — easy to read aloud and type on a Chromebook
@@ -282,6 +283,7 @@ export function pauseGame(gameCode: string) {
 // 재개: 일시정지된 시간(now - pausedAt)만큼 currentQuestionStartedAt을 뒤로 밀어
 // 남은 시간을 그대로 이어가게 한다. pausedAt/startedAt이 없으면 플래그만 해제.
 export async function resumeGame(gameCode: string) {
+  if (gameNowMs() === null) await syncGameClock()
   const gameRef = doc(db, 'games', gameCode)
   await runTransaction(db, async (tx) => {
     const snap = await tx.get(gameRef)
@@ -299,7 +301,9 @@ export async function resumeGame(gameCode: string) {
     // 문제 타이머(currentQuestionStartedAt)와, 공개 단계라면 정답 공개 카운트다운
     // (revealStartedAt)까지. revealStartedAt을 안 밀면 남은 공개 시간보다 오래 정지했을 때
     // 재개 즉시 다음 문제로 넘어가 5초 공개가 잘린다.
-    const shift = Math.max(0, Timestamp.now().toMillis() - pausedAt.toMillis())
+    const now = gameNowMs()
+    if (now === null) throw new Error('게임 시각을 확인하지 못했습니다.')
+    const shift = Math.max(0, now - pausedAt.toMillis())
     tx.update(gameRef, {
       paused: false,
       pausedAt: null,

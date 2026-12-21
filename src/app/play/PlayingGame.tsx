@@ -15,6 +15,8 @@ import FinalLeaderboard from "@/components/FinalLeaderboard";
 import StageSkeleton from "@/components/StageSkeleton";
 import BrandMark from "@/components/BrandMark";
 import { IconPeople, StudentHeader, StudentMascots, StudentShapes } from "@/components/student-ui";
+import { questionDurationSec } from "@/lib/gameConfig";
+import { questionRemainingMs } from "@/lib/gameTiming";
 import { useNow } from "@/lib/useNow";
 
 const ANSWER_THEMES = [
@@ -269,13 +271,10 @@ function ActiveView({
   }, [gameCode, authorUid, questionIndex]);
 
   const paused = game.paused ?? false;
-  // 일시정지 중에는 시계를 pausedAt 시점에 고정해 타이머를 멈춘다
-  const nowMs = paused && game.pausedAt ? game.pausedAt.toMillis() : now;
-  const deadline = game.currentQuestionStartedAt
-    ? game.currentQuestionStartedAt.toMillis() + game.questionDurationSec * 1000
-    : null;
-  const remainingSec = deadline ? Math.max(0, Math.ceil((deadline - nowMs) / 1000)) : 0;
-  const timeUp = deadline !== null && remainingSec <= 0;
+  const durationSec = questionDurationSec(game.questionDurationSec);
+  const remainingMs = questionRemainingMs(game, now) ?? durationSec * 1000;
+  const remainingSec = Math.ceil(remainingMs / 1000);
+  const timeUp = remainingMs === 0;
   const hasAnswered = Boolean(answer);
   // 정답 공개 단계: 방장이 정답 보기 id를 게임 문서에 기록하면 정답을 강조한다.
   const revealedChoiceId = game.revealedChoiceId ?? null;
@@ -288,9 +287,7 @@ function ActiveView({
       : remainingSec <= 10
         ? "var(--warning)"
         : "var(--primary)";
-  const timeRatio = deadline
-    ? Math.max(0, Math.min(1, (deadline - nowMs) / (game.questionDurationSec * 1000)))
-    : 0;
+  const timeRatio = remainingMs / (durationSec * 1000);
 
   async function handleChoose(choiceId: string) {
     // revealed(정답 공개) 단계에서는 제출 금지 — 서버 규칙도 거부하지만 UI에서도 막는다.
