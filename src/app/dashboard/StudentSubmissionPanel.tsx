@@ -141,8 +141,7 @@ export default function StudentSubmissionPanel({
     }
   }
 
-  // 학생이 QR 없이 직접 접속하는 문제 제출 사이트 주소(운영 도메인 고정)
-  const submitHost = "https://jikahoot.vercel.app/submit";
+  const submitUrl = buildSubmitUrl();
 
   return (
     <section className="flex flex-col gap-6">
@@ -188,7 +187,7 @@ export default function StudentSubmissionPanel({
             <p className="display-font text-5xl tracking-[0.12em] text-white sm:text-6xl">
               {roomCode}
             </p>
-            <p className="text-sm font-bold text-[var(--accent)]">{submitHost}</p>
+            <p className="break-all text-sm font-bold text-[var(--accent)]">{submitUrl}</p>
           </div>
         </div>
 
