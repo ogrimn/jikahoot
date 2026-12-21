@@ -1,5 +1,6 @@
 "use client";
 
+import { reportError } from "@/lib/reportError";
 import { Suspense, useEffect, useState, type FormEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { User } from "firebase/auth";
@@ -52,6 +53,7 @@ function HomePortal() {
       await signInTeacherWithGoogle();
       // auth state change → redirect effect handles navigation
     } catch (err) {
+      reportError("teacher.login", err);
       const authError = err as { code?: string; message?: string };
       if (authError.code === "auth/unauthorized-domain") {
         setTeacherError(
@@ -71,6 +73,7 @@ function HomePortal() {
       markGuestTeacher();
       router.push("/dashboard");
     } catch (err) {
+      reportError("teacher.guest", err);
       setGuestStarting(false);
       setTeacherError(err instanceof Error ? err.message : "게스트로 시작하지 못했습니다.");
     }
@@ -114,6 +117,7 @@ function HomePortal() {
       setStudentError("코드를 찾을 수 없어요. 선생님께 다시 확인해 주세요.");
       setJoining(false);
     } catch (err) {
+      reportError("student.lookup", err);
       setStudentError(err instanceof Error ? err.message : "입장하지 못했습니다.");
       setJoining(false);
     }

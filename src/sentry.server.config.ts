@@ -1,4 +1,5 @@
 import * as Sentry from "@sentry/nextjs";
+import { sentryOptions } from "./lib/sentryOptions";
 
 // Node runtime init, loaded from instrumentation.ts.
 // Very little runs here — the only server components are the two [gameCode]
@@ -8,13 +9,7 @@ import * as Sentry from "@sentry/nextjs";
 const dsn = process.env.SENTRY_DSN ?? process.env.NEXT_PUBLIC_SENTRY_DSN;
 
 Sentry.init({
+  ...sentryOptions,
   dsn,
   enabled: Boolean(dsn),
-  tracesSampleRate: process.env.NODE_ENV === "development" ? 1 : 0.1,
-
-  // Server-only: attaches local variable values to stack frames, which makes a
-  // server render failure diagnosable without reproducing it.
-  includeLocalVariables: true,
-
-  enableLogs: true,
 });

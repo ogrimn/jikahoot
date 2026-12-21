@@ -1,5 +1,6 @@
 "use client";
 
+import { reportError } from "@/lib/reportError";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useRouter } from "next/navigation";
 import type { User } from "firebase/auth";
@@ -102,6 +103,7 @@ export default function GameHostClient({
     try {
       await removePlayerFromGame(gameCode, player.id, player.nickname);
     } catch (err) {
+      reportError("game.kick", err);
       setError(err instanceof Error ? err.message : "참가자를 내보내지 못했습니다.");
     }
   }
@@ -140,6 +142,7 @@ export default function GameHostClient({
       await finalizeCurrentQuestion();
       await revealAnswer(gameCode, game.currentQuestionIndex, correctChoiceId);
     } catch (err) {
+      reportError("game.reveal", err);
       setError(err instanceof Error ? err.message : "정답을 공개하지 못했습니다. 다시 시도해 주세요.");
     } finally {
       busyRef.current = false;
@@ -162,6 +165,7 @@ export default function GameHostClient({
         await advanceQuestion(gameCode, nextIndex);
       }
     } catch (err) {
+      reportError("game.advance", err);
       setError(err instanceof Error ? err.message : "진행하지 못했습니다. 다시 시도해 주세요.");
     } finally {
       busyRef.current = false;
@@ -179,6 +183,7 @@ export default function GameHostClient({
         await pauseGame(gameCode);
       }
     } catch (err) {
+      reportError("game.pauseToggle", err);
       setError(err instanceof Error ? err.message : "일시정지 상태를 변경하지 못했습니다.");
     }
   }
@@ -193,6 +198,7 @@ export default function GameHostClient({
       await finalizeCurrentQuestion();
       await finishGame(gameCode);
     } catch (err) {
+      reportError("game.finish", err);
       setError(err instanceof Error ? err.message : "게임을 종료하지 못했습니다.");
     } finally {
       busyRef.current = false;
@@ -219,6 +225,7 @@ export default function GameHostClient({
         window.close();
       }
     } catch (err) {
+      reportError("game.close", err);
       setError(err instanceof Error ? err.message : "게임을 종료하지 못했습니다.");
       setShowEndGameModal(false);
       setEnding(false);
@@ -245,6 +252,7 @@ export default function GameHostClient({
         router.replace("/dashboard");
       }
     } catch (err) {
+      reportError("game.reset", err);
       setError(err instanceof Error ? err.message : "게임을 정리하지 못했습니다.");
       setEnding(false);
     }

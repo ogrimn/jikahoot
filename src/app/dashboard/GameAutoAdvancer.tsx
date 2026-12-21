@@ -1,5 +1,6 @@
 "use client";
 
+import { reportError } from "@/lib/reportError";
 import { useEffect, useRef, useState } from "react";
 import type { User } from "firebase/auth";
 import { subscribeToAuthState } from "@/lib/firebase/auth";
@@ -83,6 +84,7 @@ export default function GameAutoAdvancer({ gameCode }: { gameCode: string }) {
           await finalizeQuestion(gameCode, players.map((p) => p.id), idx, correctChoiceId);
           await revealAnswer(gameCode, idx, correctChoiceId);
         } catch (err) {
+          reportError("game.autoReveal", err);
           console.error("정답 공개 실패", err);
           revealedIndexRef.current = null; // 다음 tick 재시도
         } finally {
@@ -111,6 +113,7 @@ export default function GameAutoAdvancer({ gameCode }: { gameCode: string }) {
           await advanceQuestion(gameCode, idx + 1);
         }
       } catch (err) {
+        reportError("game.autoAdvance", err);
         console.error("자동 진행 실패", err);
         advancedIndexRef.current = null; // 다음 tick 재시도
       } finally {

@@ -1,5 +1,6 @@
 "use client";
 
+import { reportError } from "@/lib/reportError";
 import { useEffect, useState } from "react";
 import { createGame } from "@/lib/firestore/games";
 import { subscribeToRoom } from "@/lib/firestore/rooms";
@@ -84,6 +85,7 @@ function StartGameScreen({
       const code = await createGame(roomId, ownerUid, publicQuestions, durationSec, autoAdvance);
       if (displayWindow) displayWindow.location.href = displayUrl(code);
     } catch (err) {
+      reportError("game.create", err);
       displayWindow?.close();
       setError(err instanceof Error ? err.message : "게임을 시작하지 못했습니다.");
     } finally {
