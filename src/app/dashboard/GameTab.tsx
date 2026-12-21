@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { createGame } from "@/lib/firestore/games";
 import { subscribeToRoom } from "@/lib/firestore/rooms";
 import type { QuestionWithId } from "@/lib/firestore/questions";
-import { QUESTION_DURATION_SEC } from "@/lib/gameConfig";
+import { questionDurationSec } from "@/lib/gameConfig";
 import type { RoomWithId } from "@/types/firestore";
 import GameHostClient from "./GameHostClient";
 
@@ -67,7 +67,7 @@ function StartGameScreen({
 
   // fall back to the built-in defaults until the room settings have loaded (or
   // for rooms that never touched the Settings tab)
-  const durationSec = room?.defaultQuestionDurationSec ?? QUESTION_DURATION_SEC;
+  const durationSec = questionDurationSec(room?.defaultQuestionDurationSec);
   const autoAdvance = room?.autoAdvance ?? true;
 
   const approved = questions.filter((q) => q.status === "approved");
