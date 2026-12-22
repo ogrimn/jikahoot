@@ -27,7 +27,7 @@ function isNewer(current: Game, next: Game, confirmed: boolean) {
   const nextStart = next.currentQuestionStartedAt?.toMillis() ?? 0;
   if (nextStart !== start) return nextStart > start;
   // 짧게 멈췄다가 재개하면 시작 시각이 그대로일 수도 있다.
-  // 정지 이후 시작한 직접 조회에서만 이 경우를 확정할 수 있다.
+  // 같은 실시간 구독에서 순서대로 받았거나 정지 후 시작한 조회라면 재개를 확정한다.
   if (confirmed && current.paused && !next.paused) return true;
   return (next.pausedAt?.toMillis() ?? 0) > (current.pausedAt?.toMillis() ?? 0);
 }
@@ -58,6 +58,7 @@ export function syncStudentGame(
   mobile = needsMobileStartCheck(navigator.userAgent),
 ) {
   let current: Game | undefined;
+  let resumedPauseMs: number | undefined;
   let recovering = false;
   let retry = false;
   let stopped = false;
@@ -91,9 +92,13 @@ export function syncStudentGame(
 
   function receive(game: Game | null, source: "live" | "cache" | "read", confirmed = false) {
     if (stopped || current?.status === "finished") return;
+    // 조회·캐시 응답이 늦게 와도 이미 끝난 정지는 다시 적용하지 않는다.
+    if (game?.status === "active" && game.pausedAt && game.pausedAt.toMillis() === resumedPauseMs) return;
     if (source === "cache") recovering = true;
     if (source !== "cache" && game) retry = false;
-    if (game && (!current || isNewer(current, game, confirmed))) {
+    const ordered = source === "live" && !recovering;
+    if (game && (!current || isNewer(current, game, confirmed || ordered))) {
+      if (current?.paused && !game.paused) resumedPauseMs = current.pausedAt?.toMillis();
       // 직접 조회가 앞서면 실시간 구독이 따라올 때까지 짧은 간격을 유지한다.
       recovering = source !== "live";
       current = game;

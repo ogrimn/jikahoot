@@ -102,6 +102,38 @@ test("일시정지와 재개를 반영하고 뒤늦게 도착한 정지 알림�
   assert.deepEqual(s.seen, [first, paused, resumed]);
 });
 
+test("짧은 정지 후 문제 시작 시각이 그대로여도 순서대로 들어온 재개 알림을 반영한다", t => {
+  const paused = { ...first, paused: true, pausedAt: at(500) };
+  const resumed = { ...first, paused: false, pausedAt: null };
+  const s = setup(t, async () => resumed);
+  s.send(first);
+  s.send(paused);
+  s.send(resumed);
+  assert.deepEqual(s.seen, [first, paused, resumed]);
+  assert.equal(s.reads(), 0);
+});
+
+test("직접 조회가 먼저 받은 정지 상태를 뒤늦은 정지 전 알림으로 해제하지 않는다", async t => {
+  const paused = { ...first, paused: true, pausedAt: at(500) };
+  const s = setup(t, async () => paused);
+  s.send(first);
+  await s.refresh();
+  s.send(first);
+  assert.deepEqual(s.seen, [first, paused]);
+});
+
+test("재개 후 늦게 도착한 정지 응답은 무시하고 다음 정지는 허용한다", async t => {
+  const paused = { ...first, paused: true, pausedAt: at(500) };
+  const again = { ...paused, pausedAt: at(1500) };
+  const s = setup(t, async () => paused);
+  s.send(paused);
+  const pending = s.refresh();
+  s.send(first);
+  await pending;
+  s.send(again);
+  assert.deepEqual(s.seen, [paused, first, again]);
+});
+
 test("구독과 조회 실패 후 재시도하며 이탈 후에는 진행 중인 응답과 복귀 이벤트를 무시한다", async t => {
   let failed = false;
   const s = setup(t, async () => {
