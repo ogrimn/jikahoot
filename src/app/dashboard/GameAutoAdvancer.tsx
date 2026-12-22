@@ -13,7 +13,7 @@ import {
   subscribeToPlayers,
   type PlayerWithId,
 } from "@/lib/firestore/games";
-import { getCorrectChoiceMap } from "@/lib/firestore/questions";
+import { useCorrectChoices } from "./useGrading";
 import { autoAction } from "@/lib/gameTiming";
 import type { Game } from "@/types/firestore";
 import { useNow } from "@/lib/useNow";
@@ -28,7 +28,7 @@ export default function GameAutoAdvancer({ gameCode }: { gameCode: string }) {
   const [user, setUser] = useState<User | null | undefined>(undefined);
   const [game, setGame] = useState<Game | null | undefined>(undefined);
   const [players, setPlayers] = useState<PlayerWithId[]>([]);
-  const [correctChoiceMap, setCorrectChoiceMap] = useState<Record<string, string>>({});
+  const correctChoiceMap = useCorrectChoices(game, user?.uid);
   // 재진입 방지: advancing 상태가 없으니 ref로 동기 잠금.
   const busyRef = useRef(false);
   // 문제 index별로 공개/진행을 각각 한 번씩만 트리거하기 위한 잠금.
@@ -44,17 +44,9 @@ export default function GameAutoAdvancer({ gameCode }: { gameCode: string }) {
   }, [gameCode, user]);
 
   useEffect(() => {
-    if (!user || !game) return;
+    if (!user) return;
     return subscribeToPlayers(gameCode, setPlayers);
-  }, [gameCode, user, game]);
-
-  useEffect(() => {
-    if (!game || !user || game.teacherUid !== user.uid) return;
-    getCorrectChoiceMap(
-      game.roomId ?? game.teacherUid,
-      game.questions.map((q) => q.id),
-    ).then(setCorrectChoiceMap);
-  }, [game, user]);
+  }, [gameCode, user]);
 
   useEffect(() => {
     if (!user || !game || game.teacherUid !== user.uid) return;

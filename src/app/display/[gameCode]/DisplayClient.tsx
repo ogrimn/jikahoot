@@ -45,17 +45,12 @@ export default function DisplayClient({ gameCode }: { gameCode: string }) {
     return subscribeToGame(gameCode, setGame);
   }, [gameCode, user]);
 
+  // 방장 전광판은 게임 내내 명단을 유지한다. 일반 관람자는 진행 중에만 접근이 제한된다.
+  const canReadPlayers = !!user && !!game && (game.teacherUid === user.uid || game.status !== "active");
   useEffect(() => {
-    // Waiting on `game` (not just `user`) matters: the players security rule
-    // reads the parent game doc's status, which errors out as permission-
-    // denied if that doc doesn't exist yet/at all — so don't query players
-    // until we know the game itself actually loaded. Note the live leaderboard
-    // during 'active' is host-only per the rules, so it populates only when the
-    // board is opened from the teacher's (owner) session — which is the normal
-    // "학생 화면 열기" flow. An anonymous standalone open still shows code/QR.
-    if (!user || !game) return;
+    if (!canReadPlayers) return;
     return subscribeToPlayers(gameCode, setPlayers);
-  }, [gameCode, user, game]);
+  }, [gameCode, canReadPlayers, user]);
 
   // 방장(교사) 세션에서 전광판을 연 경우에만 강퇴가 가능하다(규칙상 소유자만 삭제).
   // 익명으로 연 프로젝터 화면에서는 강퇴 버튼을 노출하지 않는다.

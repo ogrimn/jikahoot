@@ -3,6 +3,7 @@ import {
   collection,
   doc,
   getDoc,
+  getDocFromCache,
   onSnapshot,
   orderBy,
   query,
@@ -126,13 +127,20 @@ export async function gameExists(gameCode: string): Promise<boolean> {
   return snap.exists()
 }
 
-export function subscribeToGame(
-  gameCode: string,
-  callback: (game: Game | null) => void,
-  onError?: (error: Error) => void,
-) {
+export function subscribeToGame(gameCode: string, callback: (game: Game | null) => void) {
   return onSnapshot(doc(db, 'games', gameCode), (snap) => {
     callback(snap.exists() ? (snap.data() as Game) : null)
+  })
+}
+
+// 학생은 문서 내용이 그대로여도 서버 연결이 끊겼다가 회복되는 시점을 알아야 한다.
+export function subscribeToStudentGame(
+  gameCode: string,
+  callback: (game: Game | null, fromCache: boolean) => void,
+  onError: (error: Error) => void,
+) {
+  return onSnapshot(doc(db, 'games', gameCode), { includeMetadataChanges: true }, (snap) => {
+    callback(snap.exists() ? (snap.data() as Game) : null, snap.metadata.fromCache)
   }, onError)
 }
 
@@ -145,11 +153,17 @@ export async function readStudentGame(gameCode: string): Promise<Game | null> {
   return snap.exists() ? (snap.data() as Game) : null
 }
 
+export async function readCachedGame(gameCode: string): Promise<Game | null> {
+  const snap = await getDocFromCache(doc(db, 'games', gameCode))
+  return snap.exists() ? (snap.data() as Game) : null
+}
+
 export type PlayerWithId = Player & { id: string }
 
 export function subscribeToPlayers(
   gameCode: string,
   callback: (players: PlayerWithId[]) => void,
+  onLobbyClosed?: () => void,
 ) {
   const q = query(collection(db, 'games', gameCode, 'players'), orderBy('joinedAt', 'asc'))
   return onSnapshot(
@@ -157,12 +171,8 @@ export function subscribeToPlayers(
     (snapshot) => {
       callback(snapshot.docs.map((d) => ({ id: d.id, ...(d.data() as Player) })))
     },
-    () => {
-      // Expected right as the game flips from 'lobby' to 'active': the full
-      // roster is host-only once play starts, so a listener still open from
-      // the lobby phase can catch one permission-denied in the instant before
-      // its caller unsubscribes. Not a real failure — just stop delivering
-      // updates instead of letting it surface as an uncaught console error.
+    (error) => {
+      if (error.code === 'permission-denied') onLobbyClosed?.()
     },
   )
 }

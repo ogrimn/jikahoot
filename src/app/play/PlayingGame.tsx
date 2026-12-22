@@ -1,11 +1,12 @@
 "use client";
 
 import { reportError } from "@/lib/reportError";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
+  readCachedGame,
   readStudentGame,
   subscribeToAnswer,
-  subscribeToGame,
+  subscribeToStudentGame,
   subscribeToPlayer,
   subscribeToPlayers,
   submitAnswer,
@@ -42,15 +43,23 @@ export default function PlayingGame({
   const [game, setGame] = useState<Game | null | undefined>(undefined);
   const [players, setPlayers] = useState<PlayerWithId[]>([]);
   const [myPlayer, setMyPlayer] = useState<Player | null | undefined>(undefined);
-  const [wasRegistered, setWasRegistered] = useState(false);
+  const sync = useRef<ReturnType<typeof syncStudentGame> | null>(null);
   const [showLeaveModal, setShowLeaveModal] = useState(false);
 
-  useEffect(() => syncStudentGame(
-    (receive, onError) => subscribeToGame(gameCode, receive, onError),
-    () => readStudentGame(gameCode),
-    setGame,
-    (error) => reportError("game.studentSync", error),
-  ), [gameCode]);
+  useEffect(() => {
+    const session = syncStudentGame(
+      (receive, onError) => subscribeToStudentGame(gameCode, receive, onError),
+      () => readStudentGame(gameCode),
+      setGame,
+      (error) => reportError("game.studentSync", error),
+      () => readCachedGame(gameCode),
+    );
+    sync.current = session;
+    return () => {
+      session.stop();
+      sync.current = null;
+    };
+  }, [gameCode]);
 
   useEffect(() => {
     // The players list is intentionally locked down to the host-only during
@@ -58,25 +67,22 @@ export default function PlayingGame({
     // mid-round) — subscribing here anyway throws an uncaught permission-
     // denied, so this pauses the listener rather than trying to read data the
     // rules correctly refuse to hand out.
-    if (game?.status === "active") return;
-    return subscribeToPlayers(gameCode, setPlayers);
+    if (game?.status !== "lobby" && game?.status !== "finished") return;
+    return subscribeToPlayers(gameCode, setPlayers, () => sync.current?.lobbyClosed());
   }, [gameCode, game?.status]);
 
+  const forcedOut = useEffectEvent(onForcedOut);
   useEffect(() => {
     // A single-document read of the player's own doc is allowed in every
     // game status (unlike the full list above), so this doubles as the
     // source for "my score" during active play as well as forced-out detection.
+    let wasRegistered = false;
     return subscribeToPlayer(gameCode, authorUid, (player) => {
       setMyPlayer(player);
-      if (player) {
-        setWasRegistered(true);
-        return;
-      }
-      if (wasRegistered) {
-        onForcedOut();
-      }
+      if (player) wasRegistered = true;
+      else if (wasRegistered) forcedOut();
     });
-  }, [authorUid, gameCode, onForcedOut, wasRegistered]);
+  }, [authorUid, gameCode]);
 
   // 로비/진행 중에만 가드를 켠다(종료 후엔 뒤로가기 정상 동작). dep가 boolean이라
   // 로비→진행 상태 전환으로 이펙트가 다시 돌지 않아 히스토리 항목이 누적되지 않는다.
@@ -183,7 +189,7 @@ export default function PlayingGame({
 
   return (
     <>
-      <LobbyView gameCode={gameCode} players={players} />
+      <LobbyView gameCode={gameCode} players={players} onCheck={() => sync.current?.refresh()} />
       <LeaveGuardModal open={showLeaveModal} onCancel={cancelLeave} onConfirm={confirmLeave} />
     </>
   );
@@ -192,10 +198,13 @@ export default function PlayingGame({
 function LobbyView({
   gameCode,
   players,
+  onCheck,
 }: {
   gameCode: string;
   players: PlayerWithId[];
+  onCheck: () => Promise<void> | undefined;
 }) {
+  const [checking, setChecking] = useState(false);
   return (
     <div className="stage-shell">
       <StudentShapes />
@@ -219,6 +228,18 @@ function LobbyView({
               <p className="max-w-md text-base leading-7 text-[color:var(--foreground-muted)] sm:text-lg">
                 친구들이 모두 모이면 시작합니다.
               </p>
+              <button
+                type="button"
+                className="secondary-button self-start text-sm"
+                disabled={checking}
+                onClick={async () => {
+                  setChecking(true);
+                  await onCheck();
+                  setChecking(false);
+                }}
+              >
+                {checking ? "확인 중…" : "게임 시작 확인"}
+              </button>
             </div>
 
             {/* right: game code + mascots + headcount */}

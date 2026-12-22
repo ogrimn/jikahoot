@@ -17,7 +17,6 @@ import {
   subscribeToPlayers,
   type PlayerWithId,
 } from "@/lib/firestore/games";
-import { getCorrectChoiceMap } from "@/lib/firestore/questions";
 import { clearCurrentGame } from "@/lib/firestore/rooms";
 import type { Game } from "@/types/firestore";
 import FinalLeaderboard from "@/components/FinalLeaderboard";
@@ -25,7 +24,7 @@ import GameQRCode from "@/components/GameQRCode";
 import StageSkeleton from "@/components/StageSkeleton";
 import { useNow } from "@/lib/useNow";
 import { autoAction, questionRemainingMs } from "@/lib/gameTiming";
-import { useGrading } from "./useGrading";
+import { useCorrectChoices, useGrading } from "./useGrading";
 
 const CHOICE_THEMES = [
   { bg: "var(--primary)", shadow: "rgba(34, 1, 158, 0.42)", shape: "▲", label: "A", light: false },
@@ -48,7 +47,7 @@ export default function GameHostClient({
   const [user, setUser] = useState<User | null | undefined>(undefined);
   const [game, setGame] = useState<Game | null | undefined>(undefined);
   const [players, setPlayers] = useState<PlayerWithId[]>([]);
-  const [correctChoiceMap, setCorrectChoiceMap] = useState<Record<string, string>>({});
+  const correctChoiceMap = useCorrectChoices(game, user?.uid);
   const [advancing, setAdvancing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Synchronous re-entrancy lock: the `advancing` state flips a render later, so
@@ -82,16 +81,6 @@ export default function GameHostClient({
     }
   }, [user, game, router]);
 
-  useEffect(() => {
-    if (!game || !user || game.teacherUid !== user.uid) return;
-    // questionBank lives under the room (roomId); legacy games fall back to
-    // teacherUid, which equals the roomId for a primary room.
-    getCorrectChoiceMap(
-      game.roomId ?? game.teacherUid,
-      game.questions.map((q) => q.id),
-    ).then(setCorrectChoiceMap);
-  }, [game, user]);
-
   const answers = useGrading(gameCode, game, players);
 
   // Host-only moderation: remove a player who joined by mistake while still in
@@ -112,7 +101,7 @@ export default function GameHostClient({
   // on every path that exits an active question — advancing AND ending early —
   // or those answers stay ungraded and their points never reach the leaderboard.
   async function finalizeCurrentQuestion() {
-    if (!game || game.status !== "active") return;
+    if (!game || game.status !== "active" || game.revealedChoiceId) return;
     const question = game.questions[game.currentQuestionIndex];
     const correctChoiceId = correctChoiceMap[question.id];
     if (!correctChoiceId) return;
