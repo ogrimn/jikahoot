@@ -12,12 +12,10 @@ import {
   pauseGame,
   removePlayerFromGame,
   resumeGame,
-  revealAnswer,
   subscribeToGame,
   subscribeToPlayers,
   type PlayerWithId,
 } from "@/lib/firestore/games";
-import { getCorrectChoiceMap } from "@/lib/firestore/questions";
 import { clearCurrentGame } from "@/lib/firestore/rooms";
 import type { Game } from "@/types/firestore";
 import FinalLeaderboard from "@/components/FinalLeaderboard";
@@ -25,7 +23,7 @@ import GameQRCode from "@/components/GameQRCode";
 import StageSkeleton from "@/components/StageSkeleton";
 import { useNow } from "@/lib/useNow";
 import { autoAction, questionRemainingMs } from "@/lib/gameTiming";
-import { useGrading } from "./useGrading";
+import { useCorrectChoices, useGrading } from "./useGrading";
 
 const CHOICE_THEMES = [
   { bg: "var(--primary)", shadow: "rgba(34, 1, 158, 0.42)", shape: "▲", label: "A", light: false },
@@ -48,7 +46,7 @@ export default function GameHostClient({
   const [user, setUser] = useState<User | null | undefined>(undefined);
   const [game, setGame] = useState<Game | null | undefined>(undefined);
   const [players, setPlayers] = useState<PlayerWithId[]>([]);
-  const [correctChoiceMap, setCorrectChoiceMap] = useState<Record<string, string>>({});
+  const correctChoiceMap = useCorrectChoices(game, user?.uid);
   const [advancing, setAdvancing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Synchronous re-entrancy lock: the `advancing` state flips a render later, so
@@ -82,16 +80,6 @@ export default function GameHostClient({
     }
   }, [user, game, router]);
 
-  useEffect(() => {
-    if (!game || !user || game.teacherUid !== user.uid) return;
-    // questionBank lives under the room (roomId); legacy games fall back to
-    // teacherUid, which equals the roomId for a primary room.
-    getCorrectChoiceMap(
-      game.roomId ?? game.teacherUid,
-      game.questions.map((q) => q.id),
-    ).then(setCorrectChoiceMap);
-  }, [game, user]);
-
   const answers = useGrading(gameCode, game, players);
 
   // Host-only moderation: remove a player who joined by mistake while still in
@@ -108,20 +96,11 @@ export default function GameHostClient({
     }
   }
 
-  // Grade the current question (scores + streaks) before leaving it. Must run
-  // on every path that exits an active question — advancing AND ending early —
-  // or those answers stay ungraded and their points never reach the leaderboard.
+  // 정답 공개만으로는 이전 버전의 채점 성공 여부를 알 수 없다.
   async function finalizeCurrentQuestion() {
     if (!game || game.status !== "active") return;
     const question = game.questions[game.currentQuestionIndex];
-    const correctChoiceId = correctChoiceMap[question.id];
-    if (!correctChoiceId) return;
-    await finalizeQuestion(
-      gameCode,
-      players.map((p) => p.id),
-      game.currentQuestionIndex,
-      correctChoiceId,
-    );
+    await finalizeQuestion(gameCode, game, correctChoiceMap[question.id]);
   }
 
   // 정답 공개: 현재 문제를 채점하고 정답 보기 id를 게임 문서에 기록한다(공개 단계 진입).
@@ -140,8 +119,8 @@ export default function GameHostClient({
     setAdvancing(true);
     try {
       await finalizeCurrentQuestion();
-      await revealAnswer(gameCode, game.currentQuestionIndex, correctChoiceId);
     } catch (err) {
+      revealedIndexRef.current = null;
       reportError("game.reveal", err);
       setError(err instanceof Error ? err.message : "정답을 공개하지 못했습니다. 다시 시도해 주세요.");
     } finally {
@@ -165,6 +144,7 @@ export default function GameHostClient({
         await advanceQuestion(gameCode, nextIndex);
       }
     } catch (err) {
+      autoAdvancedIndexRef.current = null;
       reportError("game.advance", err);
       setError(err instanceof Error ? err.message : "진행하지 못했습니다. 다시 시도해 주세요.");
     } finally {
@@ -272,7 +252,7 @@ export default function GameHostClient({
     // 떠 있는 GameAutoAdvancer가 담당(탭/방 이동에도 살아있음). 여기(임베드)는 수동
     // '정답 공개'/'다음 문제'만. 독립 라우트(/dashboard/game/[code])는 상시 마운트라
     // 여기서 마감→정답 공개→(자동 진행 ON이면 5초 뒤)진행을 자체 처리한다. 공개 단계를
-    // 건너뛰고 바로 진행하면 revealAnswer가 index 가드에 걸려 공개가 통째로 누락된다.
+    // 건너뛰지 않고, 채점이 성공해야 다음 문제로 진행한다.
     if (embedded || !game || advancing || !user || game.teacherUid !== user.uid) return;
     const action = autoAction(game, now);
     if (!action) return;

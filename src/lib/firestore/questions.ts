@@ -4,7 +4,6 @@ import {
   deleteDoc,
   doc,
   getCountFromServer,
-  getDoc,
   onSnapshot,
   orderBy,
   query,
@@ -12,6 +11,7 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore'
+import { reportError } from '@/lib/reportError'
 import { db } from '@/lib/firebase/client'
 import type { Choice, Question } from '@/types/firestore'
 
@@ -101,19 +101,15 @@ export function rejectQuestion(roomId: string, questionId: string) {
   })
 }
 
-// only the room owner can read questionBank, so this only ever runs on the
-// host client to know what counts as correct while grading a live game
-export async function getCorrectChoiceMap(
+// 정답은 교사 전용 문제 문서에서만 읽고 게임 문서에는 복사하지 않는다.
+export function subscribeToCorrectChoice(
   roomId: string,
-  questionIds: string[],
-): Promise<Record<string, string>> {
-  const entries = await Promise.all(
-    questionIds.map(async (id) => {
-      const snap = await getDoc(doc(db, 'rooms', roomId, 'questionBank', id))
-      return [id, (snap.data() as Question).correctChoiceId] as const
-    }),
-  )
-  return Object.fromEntries(entries)
+  questionId: string,
+  callback: (choiceId: string) => void,
+) {
+  return onSnapshot(doc(db, 'rooms', roomId, 'questionBank', questionId), snap => {
+    if (snap.exists()) callback((snap.data() as Question).correctChoiceId)
+  }, error => reportError('grading.correctChoice', error))
 }
 
 export type RoomQuestionStats = { total: number; pending: number; rejected: number }

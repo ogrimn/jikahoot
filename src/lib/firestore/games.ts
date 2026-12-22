@@ -1,8 +1,9 @@
-import { ExpectedInputError, reportError } from '@/lib/reportError'
+import { ExpectedInputError } from '@/lib/reportError'
 import {
   collection,
   doc,
   getDoc,
+  getDocFromCache,
   onSnapshot,
   orderBy,
   query,
@@ -15,9 +16,8 @@ import {
 import { db } from '@/lib/firebase/client'
 import { signInStudentAnonymously } from '@/lib/firebase/auth'
 import type { Answer, Game, NicknameReservation, Player, PublicQuestion, Room } from '@/types/firestore'
-import { streakBonusMultiplier, rankBonusMultiplier } from '@/types/firestore'
+import { commitGrades } from './grading'
 import { gameNowMs, syncGameClock } from '@/lib/gameClock'
-import { BASE_POINTS_PER_CORRECT_ANSWER } from '@/lib/gameConfig'
 
 // no 0/O/1/I/L — easy to read aloud and type on a Chromebook
 const GAME_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
@@ -132,11 +132,37 @@ export function subscribeToGame(gameCode: string, callback: (game: Game | null) 
   })
 }
 
+// 학생은 문서 내용이 그대로여도 서버 연결이 끊겼다가 회복되는 시점을 알아야 한다.
+export function subscribeToStudentGame(
+  gameCode: string,
+  callback: (game: Game | null, fromCache: boolean) => void,
+  onError: (error: Error) => void,
+) {
+  return onSnapshot(doc(db, 'games', gameCode), { includeMetadataChanges: true }, (snap) => {
+    callback(snap.exists() ? (snap.data() as Game) : null, snap.metadata.fromCache)
+  }, onError)
+}
+
+// 일반 SDK의 getDocFromServer도 실시간 리스너를 사용한다. 동일한 연결이
+// 지연될 때에도 조회가 가능하도록 같은 로그인으로 Lite의 독립 요청을 보낸다.
+export async function readStudentGame(gameCode: string): Promise<Game | null> {
+  const lite = await import('firebase/firestore/lite')
+  const ref = lite.doc(lite.getFirestore(db.app), 'games', gameCode)
+  const snap = await lite.getDoc(ref)
+  return snap.exists() ? (snap.data() as Game) : null
+}
+
+export async function readCachedGame(gameCode: string): Promise<Game | null> {
+  const snap = await getDocFromCache(doc(db, 'games', gameCode))
+  return snap.exists() ? (snap.data() as Game) : null
+}
+
 export type PlayerWithId = Player & { id: string }
 
 export function subscribeToPlayers(
   gameCode: string,
   callback: (players: PlayerWithId[]) => void,
+  onLobbyClosed?: () => void,
 ) {
   const q = query(collection(db, 'games', gameCode, 'players'), orderBy('joinedAt', 'asc'))
   return onSnapshot(
@@ -144,12 +170,8 @@ export function subscribeToPlayers(
     (snapshot) => {
       callback(snapshot.docs.map((d) => ({ id: d.id, ...(d.data() as Player) })))
     },
-    () => {
-      // Expected right as the game flips from 'lobby' to 'active': the full
-      // roster is host-only once play starts, so a listener still open from
-      // the lobby phase can catch one permission-denied in the instant before
-      // its caller unsubscribes. Not a real failure — just stop delivering
-      // updates instead of letting it surface as an uncaught console error.
+    (error) => {
+      if (error.code === 'permission-denied') onLobbyClosed?.()
     },
   )
 }
@@ -232,6 +254,9 @@ export async function advanceQuestion(gameCode: string, nextIndex: number) {
     // 같은 문제로 다시 넘겨 타이머를 리셋하는 것을 막는다. (lobby는 index -1이라
     // 첫 진행 nextIndex 0이 정상 통과)
     if (game.currentQuestionIndex >= nextIndex) return
+    if (game.status === 'active' && game.gradedQuestionIndex !== game.currentQuestionIndex) {
+      throw new Error('현재 문제 채점이 끝나지 않았습니다.')
+    }
 
     tx.update(gameRef, {
       status: 'active',
@@ -242,31 +267,6 @@ export async function advanceQuestion(gameCode: string, nextIndex: number) {
       pausedAt: null,
       revealedChoiceId: null,
       revealStartedAt: null,
-    })
-  })
-}
-
-// 정답 공개: 문제 마감 시(타이머 종료 또는 전원 응답) 방장이 현재 문제의 정답 보기
-// id를 게임 문서에 기록한다. 이후 학생/교사 화면이 정답을 강조하고, 공개 후 자동 진행
-// (또는 교사의 다음 문제)로 넘어간다. 이미 공개됐거나 active가 아니면 무시(멱등).
-export async function revealAnswer(
-  gameCode: string,
-  questionIndex: number,
-  correctChoiceId: string,
-) {
-  const gameRef = doc(db, 'games', gameCode)
-  await runTransaction(db, async (tx) => {
-    const snap = await tx.get(gameRef)
-    if (!snap.exists()) return
-    const game = snap.data() as Game
-    if (game.status !== 'active') return
-    // 다른 문제거나 이미 공개된 상태면 무시(자동/수동 경합 방지)
-    if (game.currentQuestionIndex !== questionIndex) return
-    if (game.revealedChoiceId) return
-
-    tx.update(gameRef, {
-      revealedChoiceId: correctChoiceId,
-      revealStartedAt: serverTimestamp(),
     })
   })
 }
@@ -326,6 +326,10 @@ export async function finishGame(gameCode: string) {
     if (!snap.exists()) return
     const game = snap.data() as Game
 
+    if (game.status === 'active' && game.gradedQuestionIndex !== game.currentQuestionIndex) {
+      throw new Error('현재 문제 채점이 끝나지 않았습니다.')
+    }
+
     // the current-game pointer lives on the room (roomId); legacy games predate
     // the roomId field, where roomId == teacherUid for the primary room.
     const roomId = game.roomId ?? game.teacherUid
@@ -344,12 +348,6 @@ export async function finishGame(gameCode: string) {
         currentGameStatus: 'finished',
       })
     }
-  })
-}
-
-export function resetStreak(gameCode: string, playerUid: string) {
-  return updateDoc(doc(db, 'games', gameCode, 'players', playerUid), {
-    currentStreak: 0,
   })
 }
 
@@ -383,95 +381,21 @@ export function subscribeToAnswer(
   })
 }
 
-// called right before the host advances past a question (or ends the game).
-// This is the only place grading happens: the rank bonus needs every
-// player's answer at once to compare submission order, so nothing is graded
-// live while the question is still active — students see a "grading..."
-// state (PlayingGame.tsx) until the host advances.
-export async function finalizeQuestion(
-  gameCode: string,
-  playerIds: string[],
-  questionIndex: number,
-  correctChoiceId: string,
-) {
-  const entries = await Promise.all(
-    playerIds.map(async (playerUid) => {
-      try {
-        const snap = await getDoc(answerRef(gameCode, playerUid, questionIndex))
-        return { playerUid, answer: snap.exists() ? (snap.data() as Answer) : null }
-      } catch (err) {
-        reportError('grading.read', err)
-        console.error('finalizeQuestion: 답안 조회 실패', err)
-        return { playerUid, answer: null }
-      }
-    }),
-  )
+// 같은 탭에서 수동 진행과 자동 진행이 겹치면 명단 확인과 채점을 공유한다.
+const pendingGrades = new Map<string, Promise<void>>()
 
-  const correctByRank = entries
-    .filter((entry) => entry.answer && entry.answer.choiceId === correctChoiceId)
-    .sort((a, b) => a.answer!.answeredAt.toMillis() - b.answer!.answeredAt.toMillis())
-  const correctCount = correctByRank.length
-  const rankByPlayerId = new Map(correctByRank.map((entry, index) => [entry.playerUid, index + 1]))
-
-  await Promise.all(
-    entries.map(async ({ playerUid, answer }) => {
-      try {
-        if (!answer) {
-          await resetStreak(gameCode, playerUid)
-          return
-        }
-        if (answer.isCorrect !== null) return
-
-        const isCorrect = answer.choiceId === correctChoiceId
-        const rankMultiplier = isCorrect
-          ? rankBonusMultiplier(rankByPlayerId.get(playerUid)!, correctCount)
-          : 1
-        await gradeAnswer(gameCode, playerUid, questionIndex, isCorrect, rankMultiplier)
-      } catch (err) {
-        reportError('grading.finalize', err)
-        console.error('finalizeQuestion: 답안 정리 실패', err)
-      }
-    }),
-  )
+// 교사 창을 다시 열었을 때 로컬 명단이 아직 비어 있거나 일부만 도착했을 수 있다.
+// 입장이 닫힌 뒤 서버에서 명단을 확인하고 이미 채점된 문제는 추가로 읽지 않는다.
+export async function finalizeQuestion(gameCode: string, game: Game, correctChoiceId?: string) {
+  const index = game.currentQuestionIndex
+  if (game.status !== 'active' || game.gradedQuestionIndex === index) return
+  const correct = game.revealedChoiceId ?? correctChoiceId
+  if (!correct) throw new Error('정답 정보를 불러오는 중이에요. 잠시 후 다시 시도해 주세요.')
+  const key = gameCode + ':' + index
+  const pending = pendingGrades.get(key)
+  if (pending) return pending
+  const work = commitGrades(doc(db, 'games', gameCode), index, correct)
+    .finally(() => { pendingGrades.delete(key) })
+  pendingGrades.set(key, work)
+  return work
 }
-
-// grades a single answer and folds the result into the player's running
-// score/streak; only ever called from finalizeQuestion, which is the only
-// place that knows the correct choice and every player's submission rank
-export async function gradeAnswer(
-  gameCode: string,
-  playerUid: string,
-  questionIndex: number,
-  isCorrect: boolean,
-  rankMultiplier: number,
-) {
-  const playerRef = doc(db, 'games', gameCode, 'players', playerUid)
-  const aRef = answerRef(gameCode, playerUid, questionIndex)
-
-  await runTransaction(db, async (tx) => {
-    // 트랜잭션 안에서 답안을 다시 읽어 멱등성 확보: 이미 채점된 답안이면
-    // (자동 진행과 수동 진행이 마감 순간 동시에 finalize를 부르는 경우 등) 점수를
-    // 다시 더하지 않는다. finalizeQuestion의 트랜잭션 밖 검사만으로는 동시 실행 시
-    // 이중 채점 여지가 있었다.
-    const answerSnap = await tx.get(aRef)
-    if (!answerSnap.exists() || (answerSnap.data() as Answer).isCorrect !== null) return
-
-    const playerSnap = await tx.get(playerRef)
-    const player = playerSnap.data() as Player
-
-    const newStreak = isCorrect ? player.currentStreak + 1 : 0
-    const points = isCorrect
-      ? Math.round(BASE_POINTS_PER_CORRECT_ANSWER * streakBonusMultiplier(newStreak) * rankMultiplier)
-      : 0
-
-    tx.update(aRef, {
-      isCorrect,
-      pointsEarned: points,
-    })
-    tx.update(playerRef, {
-      totalScore: player.totalScore + points,
-      currentStreak: newStreak,
-    })
-  })
-}
-

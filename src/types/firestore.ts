@@ -108,6 +108,8 @@ export interface Game {
   revealedChoiceId?: string | null
   // 정답 공개 시작 시각 — 공개 후 자동 진행(기본 5초) 타이밍 기준.
   revealStartedAt?: Timestamp | null
+  // 모든 학생의 점수와 함께 저장된 마지막 채점 완료 문제 번호. 구버전에는 없다.
+  gradedQuestionIndex?: number
 }
 
 // games/{gameCode}/nicknames/{nicknameSlug}

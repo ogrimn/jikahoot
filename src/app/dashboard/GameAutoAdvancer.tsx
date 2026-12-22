@@ -8,12 +8,9 @@ import {
   advanceQuestion,
   finalizeQuestion,
   finishGame,
-  revealAnswer,
   subscribeToGame,
-  subscribeToPlayers,
-  type PlayerWithId,
 } from "@/lib/firestore/games";
-import { getCorrectChoiceMap } from "@/lib/firestore/questions";
+import { useCorrectChoices } from "./useGrading";
 import { autoAction } from "@/lib/gameTiming";
 import type { Game } from "@/types/firestore";
 import { useNow } from "@/lib/useNow";
@@ -23,12 +20,11 @@ import { useNow } from "@/lib/useNow";
 // Settings 탭으로 이동하거나 방을 바꿔도 타이머가 죽지 않는다(예전엔 별도 팝업
 // 창이 이 역할). 화면에 보이는 GameHostClient(embedded)는 자동 진행을 하지 않고
 // 수동 '다음 문제'만 담당하므로 이중 진행은 없다. 혹시 마감 순간 수동/자동이
-// 동시에 finalize를 불러도 gradeAnswer의 트랜잭션 내부 멱등 가드가 이중 채점을 막는다.
+// 동시에 finalize를 불러도 같은 트랜잭션에서 확인하는 채점 완료 번호가 이중 가산을 막는다.
 export default function GameAutoAdvancer({ gameCode }: { gameCode: string }) {
   const [user, setUser] = useState<User | null | undefined>(undefined);
   const [game, setGame] = useState<Game | null | undefined>(undefined);
-  const [players, setPlayers] = useState<PlayerWithId[]>([]);
-  const [correctChoiceMap, setCorrectChoiceMap] = useState<Record<string, string>>({});
+  const correctChoiceMap = useCorrectChoices(game, user?.uid);
   // 재진입 방지: advancing 상태가 없으니 ref로 동기 잠금.
   const busyRef = useRef(false);
   // 문제 index별로 공개/진행을 각각 한 번씩만 트리거하기 위한 잠금.
@@ -42,19 +38,6 @@ export default function GameAutoAdvancer({ gameCode }: { gameCode: string }) {
     if (!user) return;
     return subscribeToGame(gameCode, setGame);
   }, [gameCode, user]);
-
-  useEffect(() => {
-    if (!user || !game) return;
-    return subscribeToPlayers(gameCode, setPlayers);
-  }, [gameCode, user, game]);
-
-  useEffect(() => {
-    if (!game || !user || game.teacherUid !== user.uid) return;
-    getCorrectChoiceMap(
-      game.roomId ?? game.teacherUid,
-      game.questions.map((q) => q.id),
-    ).then(setCorrectChoiceMap);
-  }, [game, user]);
 
   useEffect(() => {
     if (!user || !game || game.teacherUid !== user.uid) return;
@@ -74,8 +57,7 @@ export default function GameAutoAdvancer({ gameCode }: { gameCode: string }) {
       (async () => {
         busyRef.current = true;
         try {
-          await finalizeQuestion(gameCode, players.map((p) => p.id), idx, correctChoiceId);
-          await revealAnswer(gameCode, idx, correctChoiceId);
+          await finalizeQuestion(gameCode, game, correctChoiceId);
         } catch (err) {
           reportError("game.autoReveal", err);
           console.error("정답 공개 실패", err);
@@ -93,6 +75,7 @@ export default function GameAutoAdvancer({ gameCode }: { gameCode: string }) {
     (async () => {
       busyRef.current = true;
       try {
+        await finalizeQuestion(gameCode, game);
         if (action === "finish") {
           await finishGame(gameCode);
         } else {
@@ -106,7 +89,7 @@ export default function GameAutoAdvancer({ gameCode }: { gameCode: string }) {
         busyRef.current = false;
       }
     })();
-  }, [game, now, user, correctChoiceMap, players, gameCode]);
+  }, [game, now, user, correctChoiceMap, gameCode]);
 
   return null;
 }
