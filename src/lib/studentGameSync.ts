@@ -19,6 +19,9 @@ function isNewer(current: Game, next: Game, confirmed: boolean) {
     return next.currentQuestionIndex > current.currentQuestionIndex;
   }
   if (next.status !== "active") return false;
+  if ((next.pauseRevision ?? 0) !== (current.pauseRevision ?? 0)) {
+    return (next.pauseRevision ?? 0) > (current.pauseRevision ?? 0);
+  }
   if (Boolean(next.revealedChoiceId) !== Boolean(current.revealedChoiceId)) {
     return Boolean(next.revealedChoiceId);
   }

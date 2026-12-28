@@ -293,3 +293,12 @@ test("수동 진행과 일시정지 중에는 마감 조회를 하지 않는다"
   t.mock.timers.tick(60000);
   assert.equal(s.reads(), 0);
 });
+
+test("같은 시각에 정지·재개해도 뒤늦은 구독 알림이 새 상태를 되돌리지 않는다", async t => {
+  const resumed = { ...first, paused: false, pauseRevision: 2 };
+  const s = setup(t, async () => resumed);
+  s.send(first);
+  await s.refresh();
+  s.send({ ...first, paused: true, pausedAt: at(100), pauseRevision: 1 });
+  assert.deepEqual(s.seen, [first, resumed]);
+});

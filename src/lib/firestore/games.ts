@@ -11,12 +11,12 @@ import {
   serverTimestamp,
   setDoc,
   Timestamp,
-  updateDoc,
 } from 'firebase/firestore'
 import { db } from '@/lib/firebase/client'
 import { signInStudentAnonymously } from '@/lib/firebase/auth'
 import type { Answer, Game, NicknameReservation, Player, PublicQuestion, Room } from '@/types/firestore'
-import { commitGrades } from './grading'
+import { GameChangedError, moveGame, readCurrentGame, type Move } from './gameProgress'
+import { commitGrades, type GradeMode } from './grading'
 import { gameNowMs, syncGameClock } from '@/lib/gameClock'
 
 // no 0/O/1/I/L — easy to read aloud and type on a Chromebook
@@ -239,61 +239,34 @@ export async function removePlayerFromGame(
   })
 }
 
-export async function advanceQuestion(gameCode: string, nextIndex: number) {
-  const gameRef = doc(db, 'games', gameCode)
-  await runTransaction(db, async (tx) => {
-    const snap = await tx.get(gameRef)
-    if (!snap.exists()) return
-    const game = snap.data() as Game
-
-    // 이미 종료된 게임은 다시 진행시키지 않는다 — 마감 순간 수동 '지금 종료'와
-    // 자동 진행이 경합해 finishGame 직후 advanceQuestion이 실행되면 finished 게임이
-    // active로 되살아날 수 있어서다.
-    if (game.status === 'finished') return
-    // 단조 증가: 이미 그 문제(또는 이후)로 가 있으면 무시 — stale 자동/수동 호출이
-    // 같은 문제로 다시 넘겨 타이머를 리셋하는 것을 막는다. (lobby는 index -1이라
-    // 첫 진행 nextIndex 0이 정상 통과)
-    if (game.currentQuestionIndex >= nextIndex) return
-    if (game.status === 'active' && game.gradedQuestionIndex !== game.currentQuestionIndex) {
-      throw new Error('현재 문제 채점이 끝나지 않았습니다.')
-    }
-
-    tx.update(gameRef, {
-      status: 'active',
-      currentQuestionIndex: nextIndex,
-      currentQuestionStartedAt: serverTimestamp(),
-      // 새 문제로 넘어가면 일시정지·정답 공개 상태는 항상 해제
-      paused: false,
-      pausedAt: null,
-      revealedChoiceId: null,
-      revealStartedAt: null,
-    })
-  })
+export function changeGame(gameCode: string, expected: Game, action: Move) {
+  const ref = doc(db, 'games', gameCode)
+  return runTransaction(db, tx => moveGame(tx, ref, expected, action))
 }
 
-// 진행 중 일시정지: 타이머를 pausedAt 시점에 고정한다(표시/자동진행 게이팅은
-// 클라이언트에서 paused 플래그로 처리).
-export function pauseGame(gameCode: string) {
-  return updateDoc(doc(db, 'games', gameCode), {
-    paused: true,
-    pausedAt: serverTimestamp(),
+export function pauseGame(gameCode: string, expected: Game) {
+  const ref = doc(db, 'games', gameCode)
+  return runTransaction(db, async tx => {
+    const game = await readCurrentGame(tx, ref, expected)
+    if (game.status !== 'active' || game.paused) throw new GameChangedError()
+    tx.update(ref, { paused: true, pausedAt: serverTimestamp(), pauseRevision: (game.pauseRevision ?? 0) + 1 })
   })
 }
 
 // 재개: 일시정지된 시간(now - pausedAt)만큼 currentQuestionStartedAt을 뒤로 밀어
 // 남은 시간을 그대로 이어가게 한다. pausedAt/startedAt이 없으면 플래그만 해제.
-export async function resumeGame(gameCode: string) {
+export async function resumeGame(gameCode: string, expected: Game) {
   if (gameNowMs() === null) await syncGameClock()
   const gameRef = doc(db, 'games', gameCode)
   await runTransaction(db, async (tx) => {
-    const snap = await tx.get(gameRef)
-    if (!snap.exists()) return
-    const game = snap.data() as Game
+    const game = await readCurrentGame(tx, gameRef, expected)
+    if (!game.paused || game.missingAnswerIndex === game.currentQuestionIndex) throw new GameChangedError()
 
+    const pauseRevision = (game.pauseRevision ?? 0) + 1
     const startedAt = game.currentQuestionStartedAt
     const pausedAt = game.pausedAt
     if (!startedAt || !pausedAt) {
-      tx.update(gameRef, { paused: false, pausedAt: null })
+      tx.update(gameRef, { paused: false, pausedAt: null, pauseRevision })
       return
     }
 
@@ -307,47 +280,12 @@ export async function resumeGame(gameCode: string) {
     tx.update(gameRef, {
       paused: false,
       pausedAt: null,
+      pauseRevision,
       currentQuestionStartedAt: Timestamp.fromMillis(startedAt.toMillis() + shift),
       ...(game.revealStartedAt
         ? { revealStartedAt: Timestamp.fromMillis(game.revealStartedAt.toMillis() + shift) }
         : {}),
     })
-  })
-}
-
-// also flips the room's currentGameStatus to 'finished' (read from the game
-// doc itself, so callers never need to pass teacherUid separately) — the
-// room keeps pointing at this game so its results stay reachable until the
-// teacher explicitly dismisses it via clearCurrentGame ("다시 시작")
-export async function finishGame(gameCode: string) {
-  const gameRef = doc(db, 'games', gameCode)
-  await runTransaction(db, async (tx) => {
-    const snap = await tx.get(gameRef)
-    if (!snap.exists()) return
-    const game = snap.data() as Game
-
-    if (game.status === 'active' && game.gradedQuestionIndex !== game.currentQuestionIndex) {
-      throw new Error('현재 문제 채점이 끝나지 않았습니다.')
-    }
-
-    // the current-game pointer lives on the room (roomId); legacy games predate
-    // the roomId field, where roomId == teacherUid for the primary room.
-    const roomId = game.roomId ?? game.teacherUid
-    const roomRef = doc(db, 'rooms', roomId)
-    // the room may have been deleted while this game was still open — read it
-    // first (all tx reads precede writes) and only touch it if it still exists,
-    // so finishing the game never fails on a tx.update against a missing room.
-    const roomSnap = await tx.get(roomRef)
-
-    tx.update(gameRef, {
-      status: 'finished',
-      endedAt: serverTimestamp(),
-    })
-    if (roomSnap.exists()) {
-      tx.update(roomRef, {
-        currentGameStatus: 'finished',
-      })
-    }
   })
 }
 
@@ -382,19 +320,16 @@ export function subscribeToAnswer(
 }
 
 // 같은 탭에서 수동 진행과 자동 진행이 겹치면 명단 확인과 채점을 공유한다.
-const pendingGrades = new Map<string, Promise<void>>()
+const pendingGrades = new Map<string, Promise<boolean>>()
 
-// 교사 창을 다시 열었을 때 로컬 명단이 아직 비어 있거나 일부만 도착했을 수 있다.
-// 입장이 닫힌 뒤 서버에서 명단을 확인하고 이미 채점된 문제는 추가로 읽지 않는다.
-export async function finalizeQuestion(gameCode: string, game: Game, correctChoiceId?: string) {
+// false는 정답 누락을 확인해 교사 선택을 기다리는 경우다. 조회 오류는 예외로 구분한다.
+export async function finalizeQuestion(gameCode: string, game: Game, mode: GradeMode = 'normal') {
   const index = game.currentQuestionIndex
-  if (game.status !== 'active' || game.gradedQuestionIndex === index) return
-  const correct = game.revealedChoiceId ?? correctChoiceId
-  if (!correct) throw new Error('정답 정보를 불러오는 중이에요. 잠시 후 다시 시도해 주세요.')
-  const key = gameCode + ':' + index
+  if (game.status !== 'active' || game.gradedQuestionIndex === index) return true
+  const key = [gameCode, index, game.pauseRevision ?? 0, !!game.paused, mode].join(':')
   const pending = pendingGrades.get(key)
   if (pending) return pending
-  const work = commitGrades(doc(db, 'games', gameCode), index, correct)
+  const work = commitGrades(doc(db, 'games', gameCode), game, mode)
     .finally(() => { pendingGrades.delete(key) })
   pendingGrades.set(key, work)
   return work

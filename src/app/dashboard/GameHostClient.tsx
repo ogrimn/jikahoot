@@ -6,9 +6,8 @@ import { useRouter } from "next/navigation";
 import type { User } from "firebase/auth";
 import { subscribeToAuthState } from "@/lib/firebase/auth";
 import {
-  advanceQuestion,
+  changeGame,
   finalizeQuestion,
-  finishGame,
   pauseGame,
   removePlayerFromGame,
   resumeGame,
@@ -22,8 +21,9 @@ import FinalLeaderboard from "@/components/FinalLeaderboard";
 import GameQRCode from "@/components/GameQRCode";
 import StageSkeleton from "@/components/StageSkeleton";
 import { useNow } from "@/lib/useNow";
-import { autoAction, questionRemainingMs } from "@/lib/gameTiming";
-import { useCorrectChoices, useGrading } from "./useGrading";
+import { questionRemainingMs } from "@/lib/gameTiming";
+import { useAutoAdvance } from "./GameAutoAdvancer";
+import { useGrading } from "./useGrading";
 
 const CHOICE_THEMES = [
   { bg: "var(--primary)", shadow: "rgba(34, 1, 158, 0.42)", shape: "▲", label: "A", light: false },
@@ -46,7 +46,6 @@ export default function GameHostClient({
   const [user, setUser] = useState<User | null | undefined>(undefined);
   const [game, setGame] = useState<Game | null | undefined>(undefined);
   const [players, setPlayers] = useState<PlayerWithId[]>([]);
-  const correctChoiceMap = useCorrectChoices(game, user?.uid);
   const [advancing, setAdvancing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Synchronous re-entrancy lock: the `advancing` state flips a render later, so
@@ -96,57 +95,33 @@ export default function GameHostClient({
     }
   }
 
-  // 정답 공개만으로는 이전 버전의 채점 성공 여부를 알 수 없다.
-  async function finalizeCurrentQuestion() {
-    if (!game || game.status !== "active") return;
-    const question = game.questions[game.currentQuestionIndex];
-    await finalizeQuestion(gameCode, game, correctChoiceMap[question.id]);
-  }
-
-  // 정답 공개: 현재 문제를 채점하고 정답 보기 id를 게임 문서에 기록한다(공개 단계 진입).
-  // 전원 응답 또는 시간 종료 시 교사가 눌러 조기/즉시 공개할 수 있고, 시간이 다 되면
-  // 헤드리스 컨트롤러가 자동으로 공개한다.
-  async function handleReveal() {
+  async function handleAction(action: "reveal" | "advance" | "end-now" | "retry" | "void-next" | "void-finish") {
     if (!game || busyRef.current) return;
-    const question = game.questions[game.currentQuestionIndex];
-    const correctChoiceId = correctChoiceMap[question.id];
-    if (!correctChoiceId) {
-      setError("정답 정보를 불러오는 중이에요. 잠시 후 다시 시도해 주세요.");
-      return;
+    if (action === "void-next" || action === "void-finish") {
+      const target = action === "void-next" ? "다음 문제로 넘어갈까요?" : "게임을 종료할까요?";
+      if (!window.confirm(`이 문제를 무효 처리하고 ${target} 기존 점수와 연속 정답은 유지됩니다.`)) return;
     }
     busyRef.current = true;
     setError(null);
     setAdvancing(true);
     try {
-      await finalizeCurrentQuestion();
-    } catch (err) {
-      revealedIndexRef.current = null;
-      reportError("game.reveal", err);
-      setError(err instanceof Error ? err.message : "정답을 공개하지 못했습니다. 다시 시도해 주세요.");
-    } finally {
-      busyRef.current = false;
-      setAdvancing(false);
-    }
-  }
-
-  async function handleAdvance() {
-    if (!game || busyRef.current) return;
-    busyRef.current = true;
-    setError(null);
-    setAdvancing(true);
-    try {
-      await finalizeCurrentQuestion();
-
-      const nextIndex = game.currentQuestionIndex + 1;
-      if (nextIndex >= game.questions.length) {
-        await finishGame(gameCode);
-      } else {
-        await advanceQuestion(gameCode, nextIndex);
+      if (action === "void-next" || action === "void-finish") {
+        await changeGame(gameCode, game, action);
+        return;
+      }
+      const mode = action === "retry" || action === "end-now" ? action : "normal";
+      if (!await finalizeQuestion(gameCode, game, mode)) {
+        if (action === "retry") setError("아직 정답을 찾을 수 없어요. 문제를 확인하거나 무효 처리해 주세요.");
+        return;
+      }
+      if (action === "advance") {
+        await changeGame(gameCode, game, game.currentQuestionIndex + 1 >= game.questions.length ? "finish" : "next");
+      } else if (action === "end-now") {
+        await changeGame(gameCode, game, "end-now");
       }
     } catch (err) {
-      autoAdvancedIndexRef.current = null;
-      reportError("game.advance", err);
-      setError(err instanceof Error ? err.message : "진행하지 못했습니다. 다시 시도해 주세요.");
+      reportError("game." + action, err);
+      setError(err instanceof Error ? err.message : "진행하지 못했어요. 다시 시도해 주세요.");
     } finally {
       busyRef.current = false;
       setAdvancing(false);
@@ -154,32 +129,16 @@ export default function GameHostClient({
   }
 
   async function handlePauseToggle() {
-    if (!game) return;
+    if (!game || busyRef.current) return;
+    busyRef.current = true;
+    setAdvancing(true);
     setError(null);
     try {
-      if (game.paused) {
-        await resumeGame(gameCode);
-      } else {
-        await pauseGame(gameCode);
-      }
+      if (game.paused) await resumeGame(gameCode, game);
+      else await pauseGame(gameCode, game);
     } catch (err) {
       reportError("game.pauseToggle", err);
       setError(err instanceof Error ? err.message : "일시정지 상태를 변경하지 못했습니다.");
-    }
-  }
-
-  async function handleEndNow() {
-    if (!game || busyRef.current) return;
-    busyRef.current = true;
-    setError(null);
-    setAdvancing(true);
-    try {
-      // 종료 전에 현재 문제를 채점해야 점수/연속정답이 리더보드에 반영된다
-      await finalizeCurrentQuestion();
-      await finishGame(gameCode);
-    } catch (err) {
-      reportError("game.finish", err);
-      setError(err instanceof Error ? err.message : "게임을 종료하지 못했습니다.");
     } finally {
       busyRef.current = false;
       setAdvancing(false);
@@ -196,7 +155,7 @@ export default function GameHostClient({
     setEnding(true);
     setError(null);
     try {
-      await finishGame(gameCode);
+      await changeGame(gameCode, game, "finish");
       await clearCurrentGame(game.roomId ?? game.teacherUid, gameCode);
       // 대시보드 임베드 모드에서는 여기서 아무것도 하지 않는다 — currentGameId가
       // 해제되면 부모 GameTab이 '새 게임 시작' 화면으로 돌아간다. 팝업(독립 창)으로
@@ -238,43 +197,9 @@ export default function GameHostClient({
     }
   }
 
-  // Auto-advance once a question's timer runs out, without waiting for the
-  // teacher to click "다음 문제" — mirrors clicking it manually, just
-  // triggered by the clock instead of a click. Guarded by
-  // autoAdvancedIndexRef so it only fires once per question even though the
-  // clock effect below re-checks on every tick.
   const now = useNow(500);
-  const revealedIndexRef = useRef<number | null>(null);
-  const autoAdvancedIndexRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    // 임베드(대시보드) 모드에서는 자동 공개/진행을 하지 않는다 — 대시보드 루트에 항상
-    // 떠 있는 GameAutoAdvancer가 담당(탭/방 이동에도 살아있음). 여기(임베드)는 수동
-    // '정답 공개'/'다음 문제'만. 독립 라우트(/dashboard/game/[code])는 상시 마운트라
-    // 여기서 마감→정답 공개→(자동 진행 ON이면 5초 뒤)진행을 자체 처리한다. 공개 단계를
-    // 건너뛰지 않고, 채점이 성공해야 다음 문제로 진행한다.
-    if (embedded || !game || advancing || !user || game.teacherUid !== user.uid) return;
-    const action = autoAction(game, now);
-    if (!action) return;
-    const idx = game.currentQuestionIndex;
-
-    if (action === "reveal") {
-      const question = game.questions[idx];
-      if (revealedIndexRef.current === idx) return;
-      // 정답 맵 로딩 전이면 대기(공개/채점 누락 방지) — handleReveal이 실제 공개 수행
-      if (!correctChoiceMap[question.id]) return;
-      revealedIndexRef.current = idx;
-      // 이펙트 본문에서 동기 setState를 피하려 마이크로태스크로 지연 호출
-      queueMicrotask(() => handleReveal());
-      return;
-    }
-
-    if (autoAdvancedIndexRef.current === idx) return;
-    autoAdvancedIndexRef.current = idx;
-    queueMicrotask(() => handleAdvance());
-    // handleReveal/handleAdvance depend only on state already covered here.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [game, now, advancing, embedded, user, correctChoiceMap]);
+  // 대시보드에서는 항상 마운트된 GameAutoAdvancer가 진행을 맡는다.
+  useAutoAdvance(gameCode, !embedded && game?.teacherUid === user?.uid && !advancing ? game : null, now);
 
   if (!user || game === undefined) {
     if (embedded) {
@@ -331,7 +256,7 @@ export default function GameHostClient({
             <WaitingHostView
               playerCount={players.length}
               canStart={players.length > 0}
-              onStart={handleAdvance}
+              onStart={() => handleAction("advance")}
               onEndGame={() => setShowEndGameModal(true)}
               starting={advancing}
             />
@@ -341,7 +266,7 @@ export default function GameHostClient({
               gameCode={gameCode}
               players={players}
               canStart={players.length > 0}
-              onStart={handleAdvance}
+              onStart={() => handleAction("advance")}
               onKick={handleKick}
               onEndGame={() => setShowEndGameModal(true)}
               starting={advancing}
@@ -354,17 +279,40 @@ export default function GameHostClient({
           </p>
         )}
 
-        {game.status === "active" && (
+        {game.status === "active" && game.missingAnswerIndex === game.currentQuestionIndex && (
+          <section className="paper-panel mx-auto flex w-full max-w-xl flex-col gap-4 p-6">
+            <h2 role="alert" className="text-xl font-bold">
+              {game.currentQuestionIndex + 1}번 문제의 정답을 확인할 수 없어 게임을 멈췄어요.
+            </h2>
+            <p className="break-words">{game.questions[game.currentQuestionIndex].text}</p>
+            <p className="paper-muted text-sm leading-6">
+              정답을 다시 찾으면 채점하고 공개한 뒤 게임을 재개해요. 무효 처리하면 기존 점수와 연속 정답은 유지돼요.
+            </p>
+            <button className="primary-button" disabled={advancing} onClick={() => handleAction("retry")}>
+              정답 다시 조회
+            </button>
+            {game.currentQuestionIndex + 1 < game.questions.length && (
+              <button className="rounded-xl border border-[var(--duo-border)] p-3 font-bold disabled:opacity-50" disabled={advancing} onClick={() => handleAction("void-next")}>
+                이 문제 무효 처리 후 다음 문제
+              </button>
+            )}
+            <button className="rounded-xl border border-[var(--duo-border)] p-3 font-bold disabled:opacity-50" disabled={advancing} onClick={() => handleAction("void-finish")}>
+              이 문제 무효 처리 후 게임 종료
+            </button>
+          </section>
+        )}
+
+        {game.status === "active" && game.missingAnswerIndex !== game.currentQuestionIndex && (
           <ActiveView
             game={game}
             players={players}
             answeredIds={new Set(Object.keys(answers))}
             timeUp={activeTimeUp}
             paused={game.paused ?? false}
-            onReveal={handleReveal}
-            onAdvance={handleAdvance}
+            onReveal={() => handleAction("reveal")}
+            onAdvance={() => handleAction("advance")}
             onPauseToggle={handlePauseToggle}
-            onEndNow={handleEndNow}
+            onEndNow={() => handleAction("end-now")}
             advancing={advancing}
           />
         )}
@@ -740,7 +688,7 @@ function ActiveView({
         {revealed ? (
           <button
             onClick={onAdvance}
-            disabled={advancing}
+            disabled={advancing || paused}
             className="w-full rounded-2xl bg-[var(--primary)] px-6 py-6 shadow-[0_6px_0_var(--primary-dark)] transition-transform duration-150 enabled:hover:-translate-y-0.5 enabled:active:translate-y-0.5 disabled:cursor-not-allowed disabled:opacity-60"
           >
             <span className="flex items-center justify-center gap-3">
@@ -764,7 +712,7 @@ function ActiveView({
         ) : (
           <button
             onClick={onReveal}
-            disabled={advancing || !canReveal}
+            disabled={advancing || paused || !canReveal}
             className="w-full rounded-2xl bg-[var(--success)] px-6 py-6 shadow-[0_6px_0_var(--success-dark)] transition-transform duration-150 enabled:hover:-translate-y-0.5 enabled:active:translate-y-0.5 disabled:cursor-not-allowed disabled:opacity-60"
           >
             <span className="flex items-center justify-center gap-3">
@@ -821,7 +769,9 @@ function ActiveView({
           </button>
         </div>
 
-        {revealed ? (
+        {paused ? (
+          <p className="text-sm text-white/70">재개를 누르면 게임이 계속됩니다.</p>
+        ) : revealed ? (
           <p className="text-sm leading-6 text-white/45">
             정답을 공개했어요.
             {game.autoAdvance === false ? " ‘다음 문제’를 눌러 진행하세요." : " 잠시 후 자동으로 넘어가요."}

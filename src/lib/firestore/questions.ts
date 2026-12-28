@@ -11,7 +11,6 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore'
-import { reportError } from '@/lib/reportError'
 import { db } from '@/lib/firebase/client'
 import type { Choice, Question } from '@/types/firestore'
 
@@ -99,17 +98,6 @@ export function rejectQuestion(roomId: string, questionId: string) {
     status: 'rejected',
     reviewedAt: serverTimestamp(),
   })
-}
-
-// 정답은 교사 전용 문제 문서에서만 읽고 게임 문서에는 복사하지 않는다.
-export function subscribeToCorrectChoice(
-  roomId: string,
-  questionId: string,
-  callback: (choiceId: string) => void,
-) {
-  return onSnapshot(doc(db, 'rooms', roomId, 'questionBank', questionId), snap => {
-    if (snap.exists()) callback((snap.data() as Question).correctChoiceId)
-  }, error => reportError('grading.correctChoice', error))
 }
 
 export type RoomQuestionStats = { total: number; pending: number; rejected: number }
