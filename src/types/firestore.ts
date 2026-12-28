@@ -100,6 +100,10 @@ export interface Game {
   // 학생 답안 제출을 막는다(클라이언트 게이팅). 재개 시 currentQuestionStartedAt을
   // 일시정지된 시간만큼 뒤로 밀어 남은 시간을 보존한다. 없으면 진행 중(하위호환).
   paused?: boolean
+  // 같은 문제를 일시정지하거나 재개할 때마다 증가한다. 기존 게임의 기본값은 0이다.
+  pauseRevision?: number
+  missingAnswerIndex?: number | null
+  voidedQuestionIndices?: number[]
   pausedAt?: Timestamp | null
   // 정답 공개 단계. 문제 마감 시 방장이 현재 문제의 정답 보기 id를 여기에 기록하면
   // (게임 문서는 누구나 읽으므로) 학생/교사 화면이 정답 보기를 강조한다. 답안 중에는
@@ -108,6 +112,8 @@ export interface Game {
   revealedChoiceId?: string | null
   // 정답 공개 시작 시각 — 공개 후 자동 진행(기본 5초) 타이밍 기준.
   revealStartedAt?: Timestamp | null
+  // 모든 학생의 점수와 함께 저장된 마지막 채점 완료 문제 번호. 구버전에는 없다.
+  gradedQuestionIndex?: number
 }
 
 // games/{gameCode}/nicknames/{nicknameSlug}

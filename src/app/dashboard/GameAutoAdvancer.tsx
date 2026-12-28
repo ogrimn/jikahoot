@@ -2,111 +2,56 @@
 
 import { reportError } from "@/lib/reportError";
 import { useEffect, useRef, useState } from "react";
-import type { User } from "firebase/auth";
 import { subscribeToAuthState } from "@/lib/firebase/auth";
-import {
-  advanceQuestion,
-  finalizeQuestion,
-  finishGame,
-  revealAnswer,
-  subscribeToGame,
-  subscribeToPlayers,
-  type PlayerWithId,
-} from "@/lib/firestore/games";
-import { getCorrectChoiceMap } from "@/lib/firestore/questions";
+import { changeGame, finalizeQuestion, subscribeToGame } from "@/lib/firestore/games";
+import { GameChangedError } from "@/lib/firestore/gameProgress";
 import { autoAction } from "@/lib/gameTiming";
 import type { Game } from "@/types/firestore";
 import { useNow } from "@/lib/useNow";
 
-// 게임 자동 진행(문제 마감 시 다음 문제로/종료)을 담당하는 헤드리스 컨트롤러.
-// 대시보드 루트에 진행 중 게임마다 항상 마운트돼, 교사가 Dashboard/Question/
-// Settings 탭으로 이동하거나 방을 바꿔도 타이머가 죽지 않는다(예전엔 별도 팝업
-// 창이 이 역할). 화면에 보이는 GameHostClient(embedded)는 자동 진행을 하지 않고
-// 수동 '다음 문제'만 담당하므로 이중 진행은 없다. 혹시 마감 순간 수동/자동이
-// 동시에 finalize를 불러도 gradeAnswer의 트랜잭션 내부 멱등 가드가 이중 채점을 막는다.
-export default function GameAutoAdvancer({ gameCode }: { gameCode: string }) {
-  const [user, setUser] = useState<User | null | undefined>(undefined);
-  const [game, setGame] = useState<Game | null | undefined>(undefined);
-  const [players, setPlayers] = useState<PlayerWithId[]>([]);
-  const [correctChoiceMap, setCorrectChoiceMap] = useState<Record<string, string>>({});
-  // 재진입 방지: advancing 상태가 없으니 ref로 동기 잠금.
-  const busyRef = useRef(false);
-  // 문제 index별로 공개/진행을 각각 한 번씩만 트리거하기 위한 잠금.
-  const revealedIndexRef = useRef<number | null>(null);
-  const advancedIndexRef = useRef<number | null>(null);
-  const now = useNow(500);
-
-  useEffect(() => subscribeToAuthState(setUser), []);
+// 대시보드와 독립 게임 창이 같은 경합 방지 및 재시도 규칙을 사용한다.
+export function useAutoAdvance(gameCode: string, game: Game | null | undefined, now: number | null) {
+  const busy = useRef(false);
+  const completed = useRef("");
+  const retryAfter = useRef(0);
 
   useEffect(() => {
-    if (!user) return;
-    return subscribeToGame(gameCode, setGame);
-  }, [gameCode, user]);
-
-  useEffect(() => {
-    if (!user || !game) return;
-    return subscribeToPlayers(gameCode, setPlayers);
-  }, [gameCode, user, game]);
-
-  useEffect(() => {
-    if (!game || !user || game.teacherUid !== user.uid) return;
-    getCorrectChoiceMap(
-      game.roomId ?? game.teacherUid,
-      game.questions.map((q) => q.id),
-    ).then(setCorrectChoiceMap);
-  }, [game, user]);
-
-  useEffect(() => {
-    if (!user || !game || game.teacherUid !== user.uid) return;
-    if (busyRef.current) return;
+    if (!game || busy.current || now === null || now < retryAfter.current) return;
     const action = autoAction(game, now);
     if (!action) return;
-    const idx = game.currentQuestionIndex;
+    const key = [gameCode, game.currentQuestionIndex, game.pauseRevision ?? 0, action].join(":");
+    if (completed.current === key) return;
 
-    if (action === "reveal") {
-      const question = game.questions[idx];
-      if (revealedIndexRef.current === idx) return;
-      // 정답 맵이 아직 로딩 전이면 대기 — 지금 공개하면 채점이 누락된다.
-      const correctChoiceId = correctChoiceMap[question.id];
-      if (!correctChoiceId) return;
-
-      revealedIndexRef.current = idx;
-      (async () => {
-        busyRef.current = true;
-        try {
-          await finalizeQuestion(gameCode, players.map((p) => p.id), idx, correctChoiceId);
-          await revealAnswer(gameCode, idx, correctChoiceId);
-        } catch (err) {
-          reportError("game.autoReveal", err);
-          console.error("정답 공개 실패", err);
-          revealedIndexRef.current = null; // 다음 tick 재시도
-        } finally {
-          busyRef.current = false;
-        }
-      })();
-      return;
-    }
-
-    if (advancedIndexRef.current === idx) return;
-
-    advancedIndexRef.current = idx;
+    busy.current = true;
     (async () => {
-      busyRef.current = true;
       try {
-        if (action === "finish") {
-          await finishGame(gameCode);
-        } else {
-          await advanceQuestion(gameCode, idx + 1);
+        // 구버전에서 공개만 된 문제는 이동 전에 미채점 답안을 복구한다.
+        const graded = await finalizeQuestion(gameCode, game);
+        if (graded && action !== "reveal") {
+          await changeGame(gameCode, game, action === "finish" ? "finish" : "next");
         }
-      } catch (err) {
-        reportError("game.autoAdvance", err);
-        console.error("자동 진행 실패", err);
-        advancedIndexRef.current = null; // 다음 tick 재시도
+        completed.current = key;
+      } catch (error) {
+        // 정지 또는 다른 창의 진행이 먼저 반영됐다. 새 스냅샷에서 다시 판단한다.
+        if (error instanceof GameChangedError) return;
+        retryAfter.current = now + 3000;
+        reportError(action === "reveal" ? "game.autoReveal" : "game.autoAdvance", error);
       } finally {
-        busyRef.current = false;
+        busy.current = false;
       }
     })();
-  }, [game, now, user, correctChoiceMap, players, gameCode]);
+  }, [gameCode, game, now]);
+}
 
+// 대시보드에서 다른 탭이나 방을 열어도 진행 중인 게임의 타이머를 유지한다.
+export default function GameAutoAdvancer({ gameCode }: { gameCode: string }) {
+  const [uid, setUid] = useState<string>();
+  const [game, setGame] = useState<Game | null>();
+  const now = useNow(500);
+  useEffect(() => subscribeToAuthState(user => setUid(user?.uid)), []);
+  useEffect(() => {
+    if (uid) return subscribeToGame(gameCode, setGame);
+  }, [gameCode, uid]);
+  useAutoAdvance(gameCode, game?.teacherUid === uid ? game : null, now);
   return null;
 }

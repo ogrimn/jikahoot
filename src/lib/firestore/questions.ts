@@ -4,7 +4,6 @@ import {
   deleteDoc,
   doc,
   getCountFromServer,
-  getDoc,
   onSnapshot,
   orderBy,
   query,
@@ -99,21 +98,6 @@ export function rejectQuestion(roomId: string, questionId: string) {
     status: 'rejected',
     reviewedAt: serverTimestamp(),
   })
-}
-
-// only the room owner can read questionBank, so this only ever runs on the
-// host client to know what counts as correct while grading a live game
-export async function getCorrectChoiceMap(
-  roomId: string,
-  questionIds: string[],
-): Promise<Record<string, string>> {
-  const entries = await Promise.all(
-    questionIds.map(async (id) => {
-      const snap = await getDoc(doc(db, 'rooms', roomId, 'questionBank', id))
-      return [id, (snap.data() as Question).correctChoiceId] as const
-    }),
-  )
-  return Object.fromEntries(entries)
 }
 
 export type RoomQuestionStats = { total: number; pending: number; rejected: number }
