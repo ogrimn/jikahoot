@@ -4,7 +4,7 @@ import { reportError } from "@/lib/reportError";
 import { useEffect, useState } from "react";
 import { createGame } from "@/lib/firestore/games";
 import { subscribeToRoom } from "@/lib/firestore/rooms";
-import type { QuestionWithId } from "@/lib/firestore/questions";
+import { gameQuestionsForRoom, type RoomQuestions } from "./roomQuestionStore";
 import { questionDurationSec } from "@/lib/gameConfig";
 import type { RoomWithId } from "@/types/firestore";
 import GameHostClient from "./GameHostClient";
@@ -22,11 +22,11 @@ function displayUrl(code: string) {
 export default function GameTab({
   roomId,
   ownerUid,
-  questions,
+  bank,
 }: {
   roomId: string;
   ownerUid: string;
-  questions: QuestionWithId[];
+  bank: RoomQuestions;
 }) {
   const [currentGameId, setCurrentGameId] = useState<string | null | undefined>(undefined);
   const [room, setRoom] = useState<RoomWithId | null>(null);
@@ -44,7 +44,7 @@ export default function GameTab({
 
   if (!currentGameId) {
     return (
-      <StartGameScreen roomId={roomId} ownerUid={ownerUid} questions={questions} room={room} />
+      <StartGameScreen roomId={roomId} ownerUid={ownerUid} bank={bank} room={room} />
     );
   }
 
@@ -54,12 +54,12 @@ export default function GameTab({
 function StartGameScreen({
   roomId,
   ownerUid,
-  questions,
+  bank,
   room,
 }: {
   roomId: string;
   ownerUid: string;
-  questions: QuestionWithId[];
+  bank: RoomQuestions;
   room: RoomWithId | null;
 }) {
   const [starting, setStarting] = useState(false);
@@ -70,10 +70,12 @@ function StartGameScreen({
   const durationSec = questionDurationSec(room?.defaultQuestionDurationSec);
   const autoAdvance = room?.autoAdvance ?? true;
 
-  const approved = questions.filter((q) => q.status === "approved");
+  const approved = gameQuestionsForRoom(roomId, bank);
+  const canStart = room?.roomId === roomId && approved.length > 0 && !starting;
   const estimatedMinutes = Math.round((approved.length * durationSec) / 60);
 
   async function handleStart() {
+    if (!canStart) return;
     setError(null);
     setStarting(true);
     // 팝업 차단을 피하려 클릭 제스처 안에서 전광판 창을 먼저 열고, 게임 코드가
@@ -81,8 +83,7 @@ function StartGameScreen({
     // room.currentGameId 구독으로 게임 운영 콘솔(GameHostClient)로 전환된다.
     const displayWindow = window.open("about:blank", DISPLAY_WINDOW_NAME);
     try {
-      const publicQuestions = approved.map((q) => ({ id: q.id, text: q.text, choices: q.choices }));
-      const code = await createGame(roomId, ownerUid, publicQuestions, durationSec, autoAdvance);
+      const code = await createGame(roomId, ownerUid, approved, durationSec, autoAdvance);
       if (displayWindow) displayWindow.location.href = displayUrl(code);
     } catch (err) {
       reportError("game.create", err);
@@ -111,7 +112,7 @@ function StartGameScreen({
       <div className="flex items-center gap-8">
         <div>
           <p className="text-xs font-black uppercase tracking-[0.2em] text-white/50">사용 가능한 문제</p>
-          <p className="display-font mt-2 text-4xl text-white">{approved.length}개</p>
+          <p className="display-font mt-2 text-4xl text-white">{bank.status === "ready" ? `${approved.length}개` : "-"}</p>
         </div>
         <span className="h-12 w-px flex-none bg-white/12" />
         <div>
@@ -124,13 +125,21 @@ function StartGameScreen({
 
       <button
         onClick={handleStart}
-        disabled={approved.length === 0 || starting}
+        disabled={!canStart}
         className="inline-flex min-h-[4.75rem] w-full max-w-md items-center justify-center rounded-2xl border-2 border-white/15 bg-[var(--error)] px-8 text-3xl font-black text-white shadow-[0_8px_0_var(--error-dark)] transition-transform duration-150 enabled:hover:-translate-y-0.5 enabled:active:translate-y-1 disabled:cursor-not-allowed disabled:opacity-50"
       >
         {starting ? "STARTING..." : "START"}
       </button>
 
-      {approved.length === 0 && (
+      {bank.status === "loading" && (
+        <p role="status" className="text-sm text-white/70">선택한 방의 문제를 불러오고 있어요.</p>
+      )}
+      {bank.status === "error" && (
+        <p role="alert" className="status-banner" data-tone="error">
+          문제를 불러오지 못했어요. 연결을 확인한 뒤 대시보드를 새로고침해 주세요.
+        </p>
+      )}
+      {bank.status === "ready" && approved.length === 0 && (
         <p className="text-sm text-white/50">승인된 문제가 있어야 게임을 시작할 수 있어요.</p>
       )}
       {error && (

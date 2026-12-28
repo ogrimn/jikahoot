@@ -1,7 +1,7 @@
 "use client";
 
 import { reportError } from "@/lib/reportError";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import type { User } from "firebase/auth";
 import {
@@ -20,7 +20,6 @@ import {
 import {
   getRoomQuestionStats,
   subscribeToQuestionBank,
-  type QuestionWithId,
   type RoomQuestionStats,
 } from "@/lib/firestore/questions";
 import type { RoomWithId } from "@/types/firestore";
@@ -29,6 +28,7 @@ import DashboardHome from "./DashboardHome";
 import Drawer from "./Drawer";
 import GameAutoAdvancer from "./GameAutoAdvancer";
 import GameTab from "./GameTab";
+import { createRoomQuestionStore } from "./roomQuestionStore";
 import RoomsPanel from "./RoomsPanel";
 import SettingsPanel from "./SettingsPanel";
 import QuestionForm from "./QuestionForm";
@@ -50,7 +50,12 @@ export default function DashboardPage() {
   const [displayNameInput, setDisplayNameInput] = useState("");
   const [savingDisplayName, setSavingDisplayName] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [questions, setQuestions] = useState<QuestionWithId[]>([]);
+  const questionStore = useMemo(
+    () => createRoomQuestionStore(selectedRoomId, subscribeToQuestionBank),
+    [selectedRoomId],
+  );
+  const bank = useSyncExternalStore(questionStore.subscribe, questionStore.getSnapshot, questionStore.getSnapshot);
+  const { questions } = bank;
   const [tab, setTab] = useState<DashboardTab>("dashboard");
   const [isNewQuestionOpen, setIsNewQuestionOpen] = useState(false);
   const ensuredRef = useRef(false);
@@ -78,11 +83,6 @@ export default function DashboardPage() {
   }
 
   useEffect(() => subscribeToAuthState(setUser), []);
-
-  useEffect(() => {
-    if (!selectedRoomId) return;
-    return subscribeToQuestionBank(selectedRoomId, setQuestions);
-  }, [selectedRoomId]);
 
   // one-shot aggregate stats per room for the room cards (refreshes when the
   // room list changes)
@@ -293,7 +293,7 @@ export default function DashboardPage() {
   // they'd go stale as questions are submitted/approved/rejected/deleted. The
   // selected room's questionBank IS live-subscribed here, so derive its card
   // stats from that so its card always reflects the latest counts.
-  const statsForCards: Record<string, RoomQuestionStats> = selectedRoomId
+  const statsForCards: Record<string, RoomQuestionStats> = selectedRoomId && bank.status === "ready"
     ? {
         ...statsByRoom,
         [selectedRoomId]: {
@@ -362,7 +362,7 @@ export default function DashboardPage() {
             )}
 
             {tab === "game" && (
-              <GameTab roomId={room.roomId} ownerUid={room.ownerUid} questions={questions} />
+              <GameTab key={room.roomId} roomId={room.roomId} ownerUid={room.ownerUid} bank={bank} />
             )}
             {tab === "settings" && (
               <SettingsPanel
