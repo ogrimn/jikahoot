@@ -27,11 +27,16 @@ export function buildChoices(texts: string[]): Choice[] {
 export function subscribeToQuestionBank(
   roomId: string,
   callback: (questions: QuestionWithId[]) => void,
+  options?: { waitForServer?: boolean; onError?: (error: Error) => void },
 ) {
   const q = query(questionBankRef(roomId), orderBy('createdAt', 'desc'))
-  return onSnapshot(q, (snapshot) => {
+  const waitForServer = options?.waitForServer ?? false
+  // 채점 과정에서 일부 문서만 캐시에 남을 수 있다. 최초 서버 확인은
+  // 내용이 같아도 도착하도록 메타데이터 변경을 함께 구독한다.
+  return onSnapshot(q, { includeMetadataChanges: waitForServer }, (snapshot) => {
+    if (waitForServer && snapshot.metadata.fromCache) return
     callback(snapshot.docs.map((d) => ({ id: d.id, ...(d.data() as Question) })))
-  })
+  }, options?.onError)
 }
 
 export function createTeacherQuestion(
