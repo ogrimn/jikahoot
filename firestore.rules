@@ -143,15 +143,14 @@ service cloud.firestore {
       match /players/{playerUid} {
         allow create: if isSignedIn() && request.auth.uid == playerUid;
 
-        // the roster is public in the lobby (just nicknames, no scores yet)
-        // and once results are revealed; during active play, players only
-        // see themselves and the host so live scores/streaks aren't visible
-        allow read: if isSignedIn() && (
-          request.auth.uid == playerUid
-          || request.auth.uid == gameOwner(gameCode)
-          || gameStatus(gameCode) == 'lobby'
-          || gameStatus(gameCode) == 'finished'
-        );
+        function canReadRoster() {
+          let session = game(gameCode);
+          return session.teacherUid == request.auth.uid || session.status in ['lobby', 'finished'];
+        }
+
+        // 목록 조회에는 특정 playerUid가 없으므로 본인 확인은 단건 조회에서만 한다.
+        allow get: if isSignedIn() && (request.auth.uid == playerUid || canReadRoster());
+        allow list: if isSignedIn() && canReadRoster();
 
         // only the host grades / updates score + streak
         allow update: if isSignedIn() && request.auth.uid == gameOwner(gameCode);
