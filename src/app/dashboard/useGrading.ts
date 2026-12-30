@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { subscribeToAnswer, type PlayerWithId } from "@/lib/firestore/games";
-import type { Answer, Game } from "@/types/firestore";
+import { subscribeToSubmission, type PlayerWithId } from "@/lib/firestore/games";
+import type { Game } from "@/types/firestore";
 
 // 점수나 일시정지 상태만 바뀌면 이전 배열을 유지해 구독을 다시 만들지 않는다.
 function useStableIds(ids: string[]) {
@@ -10,10 +10,7 @@ function useStableIds(ids: string[]) {
   return ids;
 }
 
-// Subscribes to every player's answer doc for the current question so the
-// host view can show a live "answered" count. Grading (including the rank
-// bonus, which needs every player's answer to compare submission order)
-// happens once in finalizeQuestion when the host advances past the question.
+// 화면에는 제출 인원만 표시한다. 실제 채점은 finalizeQuestion에서 새로 읽은 답안을 사용한다.
 export function useGrading(
   gameCode: string,
   game: Game | null | undefined,
@@ -21,25 +18,26 @@ export function useGrading(
 ) {
   const currentIndex = game && game.status === "active" ? game.currentQuestionIndex : -1;
   const playerIds = useStableIds(players.map(player => player.id));
-  const [trackedIndex, setTrackedIndex] = useState(currentIndex);
-  const [answers, setAnswers] = useState<Record<string, Answer>>({});
+  const key = `${gameCode}:${currentIndex}`;
+  const [submitted, setSubmitted] = useState(() => ({ key, ids: new Set<string>() }));
 
-  if (currentIndex !== trackedIndex) {
-    setTrackedIndex(currentIndex);
-    setAnswers({});
+  if (key !== submitted.key) {
+    setSubmitted({ key, ids: new Set() });
   }
 
   useEffect(() => {
     if (currentIndex < 0) return;
     const unsubscribes = playerIds.map(id =>
-      subscribeToAnswer(gameCode, id, currentIndex, (answer) => {
-        if (!answer) return;
-        setAnswers(prev => ({ ...prev, [id]: answer }));
+      subscribeToSubmission(gameCode, id, currentIndex, () => {
+        setSubmitted(prev => {
+          if (prev.key !== key || prev.ids.has(id)) return prev;
+          return { key, ids: new Set(prev.ids).add(id) };
+        });
       }),
     );
 
     return () => unsubscribes.forEach(unsub => unsub());
-  }, [gameCode, currentIndex, playerIds]);
+  }, [gameCode, currentIndex, playerIds, key]);
 
-  return answers;
+  return playerIds.filter(id => submitted.ids.has(id)).length;
 }

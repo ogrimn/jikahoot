@@ -79,7 +79,7 @@ export default function GameHostClient({
     }
   }, [user, game, router]);
 
-  const answers = useGrading(gameCode, game, players);
+  const answeredCount = useGrading(gameCode, game, players);
 
   // Host-only moderation: remove a player who joined by mistake while still in
   // the lobby. Rules already allow the game owner to delete the player +
@@ -306,7 +306,7 @@ export default function GameHostClient({
           <ActiveView
             game={game}
             players={players}
-            answeredIds={new Set(Object.keys(answers))}
+            answeredCount={answeredCount}
             timeUp={activeTimeUp}
             paused={game.paused ?? false}
             onReveal={() => handleAction("reveal")}
@@ -558,7 +558,7 @@ function LobbyView({
 function ActiveView({
   game,
   players,
-  answeredIds,
+  answeredCount,
   timeUp,
   paused,
   onReveal,
@@ -569,7 +569,7 @@ function ActiveView({
 }: {
   game: Game;
   players: PlayerWithId[];
-  answeredIds: Set<string>;
+  answeredCount: number;
   timeUp: boolean;
   paused: boolean;
   onReveal: () => void;
@@ -580,7 +580,6 @@ function ActiveView({
 }) {
   const question = game.questions[game.currentQuestionIndex];
   const isLastQuestion = game.currentQuestionIndex >= game.questions.length - 1;
-  const answeredCount = answeredIds.size;
   // 즉시 종료는 실수 방지를 위해 두 번 눌러 확정. 문제가 바뀌면 확정 상태 초기화.
   const [endConfirm, setEndConfirm] = useState(false);
   const [trackedIndex, setTrackedIndex] = useState(game.currentQuestionIndex);

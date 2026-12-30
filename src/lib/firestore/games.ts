@@ -17,6 +17,7 @@ import { signInStudentAnonymously } from '@/lib/firebase/auth'
 import type { Answer, Game, NicknameReservation, Player, PublicQuestion, Room } from '@/types/firestore'
 import { GameChangedError, moveGame, readCurrentGame, type Move } from './gameProgress'
 import { commitGrades, type GradeMode } from './grading'
+import { watchSubmission } from './submission'
 import { gameNowMs, syncGameClock } from '@/lib/gameClock'
 
 // no 0/O/1/I/L — easy to read aloud and type on a Chromebook
@@ -317,6 +318,19 @@ export function subscribeToAnswer(
   return onSnapshot(answerRef(gameCode, playerUid, questionIndex), (snap) => {
     callback(snap.exists() ? (snap.data() as Answer) : null)
   })
+}
+
+export function subscribeToSubmission(
+  gameCode: string,
+  playerUid: string,
+  questionIndex: number,
+  onSubmitted: () => void,
+) {
+  const ref = answerRef(gameCode, playerUid, questionIndex)
+  return watchSubmission(
+    receive => onSnapshot(ref, { includeMetadataChanges: true }, receive),
+    onSubmitted,
+  )
 }
 
 // 같은 탭에서 수동 진행과 자동 진행이 겹치면 명단 확인과 채점을 공유한다.
