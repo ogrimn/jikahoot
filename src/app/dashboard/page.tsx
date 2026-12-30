@@ -354,7 +354,8 @@ export default function DashboardPage() {
 
             {tab === "approval" && (
               <QuestionList
-                roomId={room.roomId}
+                key={room.roomId}
+                room={room}
                 questions={questions}
                 onNewQuestion={() => setIsNewQuestionOpen(true)}
                 onReceiveStudentQuestions={openSubmissionsWindow}

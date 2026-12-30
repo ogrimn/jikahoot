@@ -18,6 +18,7 @@ import type { Answer, Game, NicknameReservation, Player, PublicQuestion, Room } 
 import { GameChangedError, moveGame, readCurrentGame, type Move } from './gameProgress'
 import { commitGrades, type GradeMode } from './grading'
 import { watchSubmission } from './submission'
+import { questionsStillApproved } from './questionReview'
 import { gameNowMs, syncGameClock } from '@/lib/gameClock'
 
 // no 0/O/1/I/L — easy to read aloud and type on a Chromebook
@@ -90,6 +91,9 @@ export async function createGame(
           throw new Error('GAME_CODE_TAKEN')
         }
 
+        if (!await questionsStillApproved(tx, roomRef, questions)) {
+          throw new ExpectedInputError('승인된 문제가 변경됐어요. 최신 문제를 확인하고 다시 시작해 주세요.')
+        }
         const shuffledQuestions = shuffleChoicesForGame(questions)
         const game: Game = {
           teacherUid: ownerUid,

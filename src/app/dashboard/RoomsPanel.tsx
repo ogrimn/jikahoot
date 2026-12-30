@@ -10,7 +10,7 @@ import type { RoomWithId } from "@/types/firestore";
 function roomStatus(stats: RoomQuestionStats | undefined) {
   if (!stats) return { color: "var(--success)", label: "—" };
   if (stats.pending > 0) return { color: "var(--warning)", label: `승인 대기 ${stats.pending}개` };
-  if (stats.rejected > 0) return { color: "var(--error)", label: `검토 필요 ${stats.rejected}개` };
+  if (stats.rejected > 0) return { color: "var(--error)", label: `반려함 ${stats.rejected}개` };
   return { color: "var(--success)", label: "모두 승인" };
 }
 
@@ -237,7 +237,7 @@ export default function RoomsPanel({
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-white/50">
         <Legend color="var(--primary)" label="사용 중 (현재 선택된 방)" />
         <Legend color="var(--warning)" label="승인 대기" />
-        <Legend color="var(--error)" label="검토 필요" />
+        <Legend color="var(--error)" label="반려함" />
         <Legend color="var(--success)" label="모두 승인" />
       </div>
 

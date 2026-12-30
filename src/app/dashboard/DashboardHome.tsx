@@ -7,7 +7,7 @@ import RecentQuestionsPreview from "./RecentQuestionsPreview";
 function roomStatus(stats: RoomQuestionStats | undefined) {
   if (!stats) return { color: "var(--success)", label: "—" };
   if (stats.pending > 0) return { color: "var(--warning)", label: `승인 대기 ${stats.pending}개` };
-  if (stats.rejected > 0) return { color: "var(--error)", label: `검토 필요 ${stats.rejected}개` };
+  if (stats.rejected > 0) return { color: "var(--error)", label: `반려함 ${stats.rejected}개` };
   return { color: "var(--success)", label: "모두 승인" };
 }
 
